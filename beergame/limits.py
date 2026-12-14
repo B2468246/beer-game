@@ -47,12 +47,19 @@ class AppLimits:
                    session_expiry_days=env_int("BEERGAME_SESSION_EXPIRY_DAYS",
                                                cls.session_expiry_days))
 
+    @property
+    def max_owner_tokens(self) -> int:
+        """Owner tokens read from one request's X-Owner-Tokens. A browser owns at most
+        max_sessions sessions here; the rest is room for tokens of sessions gone since
+        its last sessions list, which forgets them."""
+        return 2 * self.max_sessions
+
     def public(self) -> dict:
-        """The limits the browser needs to label its inputs."""
+        """The limits the browser needs to label its inputs and to send owner tokens."""
         return {"max_rounds": self.max_rounds, "max_players": self.max_players,
                 "max_games_per_session": self.max_games_per_session,
                 "max_prompt_chars": self.max_prompt_chars, "max_name_chars": MAX_NAME_CHARS,
-                "max_order": MAX_ORDER}
+                "max_order": MAX_ORDER, "max_owner_tokens": self.max_owner_tokens}
 
 
 _limits = AppLimits()

@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
+from beergame import access
 from beergame.access import MAX_FAILED_LOGINS, LoginLimiter
 from beergame.store import sessions
 from support import (DUMMY_KEY, as_instructor, create_session, get_state, join_players,
@@ -140,8 +141,69 @@ def test_the_page_sends_its_owner_tokens_to_sign_in_and_create_a_session():
     login = next(r for r in sent if r["url"] == "/api/login")
     create = next(r for r in sent if r["url"] == "/api/sessions" and r["method"] == "POST")
     for request in (login, create):
-        assert request["headers"]["X-Owner-Tokens"] == "tok1,tok2"
+        assert request["headers"]["X-Owner-Tokens"] == "tok2,tok1"   # the newest first
         assert request["headers"]["X-Access-Code"] == "right code"
+
+
+# ── Many owner tokens in one request (R-SEC-02a-DOS) ─────────────────────────
+
+def test_a_flood_of_made_up_owner_tokens_costs_no_more_than_a_browsers_own(start_app,
+                                                                         monkeypatch):
+    client = start_app(BEERGAME_ACCESS_CODE=CODE, BEERGAME_MAX_SESSIONS="5")
+    client.headers["X-Access-Code"] = CODE
+    for _ in range(5):
+        create_session(client, rounds=2)
+    del client.headers["X-Access-Code"]
+    hashed = []
+    real_hash = access.secret_hash
+    monkeypatch.setattr(access, "secret_hash", lambda secret: hashed.append(secret)
+                        or real_hash(secret))
+
+    for flood in [",".join(["x"] * 200_000), "y" * 1_000_000, ",".join(["z" * 65] * 50)]:
+        hashed.clear()
+        for method, path in [("GET", "/api/sessions"), ("POST", "/api/login"),
+                             ("POST", "/api/sessions")]:
+            response = client.request(method, path, headers={"X-Owner-Tokens": flood},
+                                      json={} if method == "POST" else None)
+            assert response.status_code == 401   # no access code: refused, and cheaply
+        # Each request reads at most max_owner_tokens tokens (two per session the server
+        # keeps) and hashes each once; tokens longer than any owner token are skipped.
+        assert len(hashed) <= 3 * 2 * 5
+        assert all(len(secret) <= access.MAX_SECRET_CHARS for secret in hashed)
+
+
+def test_the_server_reads_as_many_owner_tokens_as_it_tells_the_page(start_app):
+    client = start_app(BEERGAME_MAX_SESSIONS="3")
+    sid = create_session(client, rounds=2)
+    token = owner_tokens[sid]
+
+    def listed(*tokens):
+        response = client.get("/api/sessions", headers={"X-Owner-Tokens": ",".join(tokens)})
+        return [s["session_id"] for s in response.json()["sessions"]]
+
+    most = client.get("/api/config").json()["limits"]["max_owner_tokens"]
+    assert most == 2 * 3
+    assert listed(*["made-up"] * (most - 1), token) == [sid]
+    assert listed(*["made-up"] * most, token) == []
+    assert listed(token, token) == [sid]
+
+
+def test_the_page_sends_its_newest_owner_tokens_and_forgets_only_those_it_sent():
+    """The server reads max_owner_tokens tokens; the list must not forget the others."""
+    sent = run_instructor_js("""
+        localStorage.setItem('beer_owner_tokens',
+                             JSON.stringify({s1: 'tok1', s2: 'tok2', s3: 'tok3'}));
+        APP.config = {access_code_required: false, ui_key_allowed: false,
+                      ai: {available: true}, limits: {max_owner_tokens: 2}};
+        await refreshSessionsList().catch(() => {});   // the server lists none of them
+        await fetch('kept', {method: 'GET', headers: {
+            kept: localStorage.getItem('beer_owner_tokens')}});
+    """)
+
+    listing = next(r for r in sent if r["url"] == "/api/sessions")
+    assert listing["headers"]["X-Owner-Tokens"] == "tok3,tok2"
+    kept = next(r for r in sent if r["url"] == "kept")
+    assert json.loads(kept["headers"]["kept"]) == {"s1": "tok1"}
 
 
 def run_instructor_js(body: str) -> list[dict]:

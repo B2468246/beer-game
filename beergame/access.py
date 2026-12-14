@@ -12,8 +12,9 @@ Only SHA-256 hashes of owner tokens and player secrets are stored.
 Wrong access codes are counted per client: per address for anyone, but per owner token
 for a request that carries a valid one, so guesses by others on the same network (a
 classroom) cannot lock the session's instructor out. Sign-in, the sessions list and a
-new session have no session of their own: there the browser sends every owner token it
-keeps (X-Owner-Tokens) and the first valid one counts. A browser without any session
+new session have no session of their own: there the browser sends the owner tokens it
+keeps (X-Owner-Tokens, newest first, at most as many as the server reads) and the first
+valid one counts. A browser without any session
 behind a blocked address has to wait until the block ends. The address is the
 connection's peer; X-Forwarded-For is used only behind a trusted proxy
 (BEERGAME_TRUST_PROXY=1, or Render, which sets RENDER), because any client can send
@@ -39,6 +40,10 @@ ACCESS_CODE_HEADER = "X-Access-Code"
 OWNER_TOKEN_HEADER = "X-Owner-Token"
 OWNER_TOKENS_HEADER = "X-Owner-Tokens"
 PLAYER_SECRET_HEADER = "X-Player-Secret"
+
+# Owner tokens and player secrets are 32 characters (new_secret). Longer values are
+# never valid, so they are not hashed.
+MAX_SECRET_CHARS = 64
 
 # Wrong access codes allowed per client address within the window.
 MAX_FAILED_LOGINS = 10
@@ -132,7 +137,8 @@ def secret_hash(secret: str) -> str:
 
 
 def secret_matches(secret: object, stored_hash: Optional[str]) -> bool:
-    if not isinstance(secret, str) or not secret or not stored_hash:
+    if not isinstance(secret, str) or not secret or not stored_hash \
+            or len(secret) > MAX_SECRET_CHARS:
         return False
     return hmac.compare_digest(secret_hash(secret), stored_hash)
 
@@ -148,7 +154,8 @@ def owner_client(owner_token: str) -> str:
 
 def player_for_secret(snapshot: dict, player_secret: object) -> Optional[str]:
     """The id of the session's player holding `player_secret`, or None."""
-    if not isinstance(player_secret, str) or not player_secret:
+    if not isinstance(player_secret, str) or not player_secret \
+            or len(player_secret) > MAX_SECRET_CHARS:
         return None
     wanted = secret_hash(player_secret)
     for player_id, player in snapshot.get("players", {}).items():

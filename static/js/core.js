@@ -43,11 +43,17 @@ function saveOwnerTokens(tokens) {
     try { localStorage.setItem('beer_owner_tokens', JSON.stringify(tokens)); } catch (e) {}
 }
 function saveOwnerToken(sid, token) { saveOwnerTokens({ ...ownerTokens(), [sid]: token }); }
-// Every owner token of this browser, for the requests without a session: the sessions
-// list, sign-in and New session. With a valid one the server counts wrong access codes
-// for this instructor, so guesses from a shared classroom address cannot block them.
-function ownerTokensHeader() {
-    const tokens = Object.values(ownerTokens()).join(',');
+// The owner tokens for the requests without a session: the sessions list, sign-in and
+// New session. With a valid one the server counts wrong access codes for this
+// instructor, so guesses from a shared classroom address cannot block them. The server
+// reads at most limits.max_owner_tokens of them, so the newest go first and no more are
+// sent. Returns [session id, token] pairs.
+function ownerTokensToSend() {
+    const limits = (APP.config && APP.config.limits) || {};
+    return Object.entries(ownerTokens()).reverse().slice(0, limits.max_owner_tokens || Infinity);
+}
+function ownerTokensHeader(entries = ownerTokensToSend()) {
+    const tokens = entries.map(([, token]) => token).join(',');
     return tokens ? { 'X-Owner-Tokens': tokens } : {};
 }
 function forgetOwnerToken(sid) {

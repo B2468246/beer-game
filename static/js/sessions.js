@@ -30,16 +30,17 @@ function rememberedOpenSession() {
 
 // The server lists only the sessions whose owner tokens this browser holds.
 async function refreshSessionsList() {
-    const tokens = ownerTokens();
-    const r = await api('/api/sessions', null, { noSession: true, headers: ownerTokensHeader() });
+    const sent = ownerTokensToSend();
+    const r = await api('/api/sessions', null, { noSession: true, headers: ownerTokensHeader(sent) });
     if (refusedAccess(r)) return;
     const list = document.getElementById('sessionsList');
     const empty = document.getElementById('noSessionsMsg');
     const items = r.sessions || [];
     if (!r.error) {
-        // Forget tokens of sessions the server no longer has (deleted, or a restart).
+        // Forget the tokens sent for sessions the server no longer has (deleted, or a
+        // restart). Tokens not sent are kept: the server did not see them.
         const known = new Set(items.map(s => s.session_id));
-        Object.keys(tokens).filter(sid => !known.has(sid)).forEach(forgetOwnerToken);
+        sent.map(([sid]) => sid).filter(sid => !known.has(sid)).forEach(forgetOwnerToken);
     }
     if (!items.length) {
         list.innerHTML = '';

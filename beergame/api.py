@@ -140,11 +140,24 @@ def bound_session_id() -> str:
 
 
 def owned_sessions(request: Request) -> list[tuple[dict, str]]:
-    """(session, owner token) for every token in X-Owner-Tokens (comma-separated, all
-    the tokens the browser keeps) that owns a session, in the order sent."""
-    tokens = [t.strip() for t in request.headers.get(OWNER_TOKENS_HEADER, "").split(",")
-              if t.strip()]
-    return [(s, token) for token in tokens for s in sessions.values() if access.owns(s, token)]
+    """(session, owner token) for the tokens in X-Owner-Tokens (comma-separated, the
+    browser's newest first) that own a session, in the order sent.
+
+    This runs before the access code is checked, so it reads at most max_owner_tokens
+    tokens, skips longer ones than any owner token and hashes each once: a header full
+    of made-up tokens costs no more than a browser's own."""
+    most = limits.limits().max_owner_tokens
+    header = request.headers.get(OWNER_TOKENS_HEADER, "")[:most * (access.MAX_SECRET_CHARS + 1)]
+    by_hash = {s["owner_token_hash"]: s for s in sessions.values() if s.get("owner_token_hash")}
+    owned: dict[str, tuple[dict, str]] = {}
+    for token in header.split(",", most)[:most]:
+        token = token.strip()
+        if not token or len(token) > access.MAX_SECRET_CHARS:
+            continue
+        session = by_hash.get(access.secret_hash(token))
+        if session is not None:
+            owned.setdefault(session["session_id"], (session, token))
+    return list(owned.values())
 
 
 def instructor_access(request: Request) -> list[tuple[dict, str]]:

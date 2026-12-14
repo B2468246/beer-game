@@ -97,7 +97,10 @@ An English rebuild of the prototype so that instructors elsewhere can try it.
   behind a trusted proxy; WebSocket messages are limited to 16 KiB and binary or
   early-closed sockets are handled; a local run with a key and no access code listens
   on this computer only; idle sessions expire after 14 days; responses forbid framing
-  and sniffing.
+  and sniffing. Sign-in, the sessions list and New session read at most twice the
+  session cap of owner tokens and hash each once, so a header of millions of made-up
+  tokens no longer stalls the server; the browser sends its newest tokens first and
+  forgets only tokens it sent.
 - The results show the AI usage after the unused calls are released; an AI error during
   the instructor's pause replaces the pause reason; shutting down with a running game
   no longer logs an error.

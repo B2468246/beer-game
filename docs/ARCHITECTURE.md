@@ -247,9 +247,13 @@ AI roles and the short team, and a player with more than one role is told why.
   other request as its address, so ten guesses from a shared classroom address do not
   lock out the instructor of a running game (`access.owner_client`). The routes
   without a session (`POST /api/login`, `GET` and `POST /api/sessions`) take the first
-  valid token of `X-Owner-Tokens`, where the browser sends every token it keeps, so an
+  valid token of `X-Owner-Tokens`, where the browser sends the tokens it keeps, so an
   instructor whose browser has a session can also sign in again (a new tab) and create
-  sessions (`api.instructor_access`). A forged token is no valid token and counts as
+  sessions (`api.instructor_access`). These tokens are read before the access code is
+  checked, so the server reads at most `max_owner_tokens` of them (twice
+  `BEERGAME_MAX_SESSIONS`, sent to the page in `/api/config`), skips any longer than
+  64 characters and hashes each once (`api.owned_sessions`); the browser sends its
+  newest first and no more. A forged token is no valid token and counts as
   the address; a browser without any session behind a blocked address waits until the
   block ends. The address is
   the peer; the last `X-Forwarded-For` hop is used only behind a trusted proxy
@@ -259,7 +263,9 @@ AI roles and the short team, and a player with more than one role is told why.
   only its SHA-256 hash. Every route that reads or changes the session as instructor
   needs it in `X-Owner-Token`. `GET /api/sessions` lists only the sessions whose tokens
   the browser sends in `X-Owner-Tokens` (comma separated). The browser keeps the tokens
-  in `localStorage`, so a session is visible in the browser that created it.
+  in `localStorage`, so a session is visible in the browser that created it. After each
+  list it forgets the tokens it sent whose sessions the server no longer has; tokens it
+  did not send are kept.
 - **Player secret.** Joining returns a player secret (hash stored). Every student action
   sends it in `X-Player-Secret`; the player id comes from the secret, never from the
   request body. Joining again under the same name works only with that secret.
@@ -284,7 +290,7 @@ plus the session's owner token.
 |---|---|---|
 | `GET /`, `/static/...` | anyone | The page. |
 | `GET /healthz` | anyone | `{"ok": true}` for the hosting platform's health check. |
-| `GET /api/config` | anyone | Whether an access code is needed, whether AI is available (and why not), the limits for the forms. |
+| `GET /api/config` | anyone | Whether an access code is needed, whether AI is available (and why not), the limits for the forms and how many owner tokens the server reads. |
 | `POST /api/login` | access code | Checks the code. |
 | `GET /api/sessions`, `POST /api/sessions` | access code | The sessions this browser owns; create a session (returns its owner token once). |
 | `DELETE /api/sessions/{id}` | owner | Deletes a session, not while a game runs. |
