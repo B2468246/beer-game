@@ -11,6 +11,8 @@ prototype.
 - New setting `BEERGAME_EFFORT`. The output cap and the prices for the cost estimate
   now follow the model, so `BEERGAME_MODEL=claude-haiku-4-5-20251001` brings back the
   first version's model with its own cap (700) and prices.
+- The game settings in the lobby no longer show the AI usage line. The instructor still
+  sees calls, tokens and cost during play and in the results.
 
 ## 0.2.0 (2026-12-14): the rebuild
 

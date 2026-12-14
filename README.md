@@ -246,8 +246,8 @@ These are estimates, not measurements:
 With Claude Haiku 4.5 ($1 and $5 per million tokens, no thinking, output cap 700) the
 same games cost about three times as much.
 
-The instructor sees the real figures for the session in the lobby, during play and in
-the results: calls, input and output tokens and the estimated cost, plus the calls
+The instructor sees the real figures for the session during play and in the
+results: calls, input and output tokens and the estimated cost, plus the calls
 and budget left on the server. They are updated after every week.
 
 Before a game starts, the server reserves its projected calls. If they do not fit
