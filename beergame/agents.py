@@ -1,14 +1,18 @@
 """AI agents: one Claude call per seat and week, error handling, metering and a fake agent.
 
-How the request stays valid (anthropic==2.20.0, default model claude-haiku-4-5-20251001):
+How the request stays valid (anthropic==2.20.0, default model claude-haiku-5-5):
 - SDK 2.x sends API version 2026-10-21, which rejects `temperature`, `top_p` and
   `top_k` on every model. The request sends none of them, so the model samples at
   its default temperature (1.0). The first agent ran at temperature 0; keeping that
   would need an API-version override, which the SDK docs advise against. Agent v2
   is a new agent version anyway (new prompt, structured answer).
-- Claude Haiku 4.5 has no `effort` parameter and runs without extended thinking when
-  `thinking` is omitted, so neither is sent. Text is read by block type, so a model
-  that returns thinking blocks (set through BEERGAME_MODEL) still parses.
+- Claude Haiku 5.5 thinks by default (adaptive thinking), and its thinking counts toward
+  `max_tokens`. The request leaves `thinking` unset and sends `output_config.effort`
+  "low", as the migration guide advises for short answers, with room for thinking in
+  `max_tokens` (2000). Text is read by block type, so leading thinking blocks parse.
+  Claude Haiku 4.5 (BEERGAME_MODEL=claude-haiku-4-5-20251001) has no `effort`
+  parameter, so none is sent for it; see MODEL_PROFILES. BEERGAME_EFFORT overrides
+  the effort ("none" sends none).
 - The answer {"reasoning": str, "order": int} comes through structured outputs
   (`output_config.format`); the order is clamped to 0..MAX_ORDER in code.
 - The SDK retries error answers (408, 409, 429, 5xx, 529) and connection failures
@@ -48,8 +52,47 @@ log = logging.getLogger("beergame.agents")
 
 AGENT_VERSION = "v2"
 FAKE_AGENT_VERSION = "fake-v1"
-DEFAULT_MODEL = "claude-haiku-4-5-20251001"
-DEFAULT_MAX_OUTPUT_TOKENS = 700
+DEFAULT_MODEL = "claude-haiku-5-5"
+
+
+@dataclass(frozen=True)
+class ModelProfile:
+    """Defaults that depend on the model: effort (None = not sent), answer budget and
+    list prices in US dollars per million tokens (prompts of 100K tokens or fewer)."""
+    effort: Optional[str]
+    max_output_tokens: int
+    price_in_per_mtok: float
+    price_out_per_mtok: float
+
+
+# Matched by prefix, so dated ids such as claude-haiku-4-5-20251001 find their profile.
+MODEL_PROFILES = {
+    "claude-haiku-5-5": ModelProfile("low", 2000, 0.10, 0.50),
+    "claude-haiku-4-5": ModelProfile(None, 700, 1.0, 5.0),
+}
+UNKNOWN_MODEL_PROFILE = ModelProfile(None, 2000, 1.0, 5.0)
+EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
+
+
+def model_profile(model: str) -> ModelProfile:
+    for prefix, profile in MODEL_PROFILES.items():
+        if model.startswith(prefix):
+            return profile
+    return UNKNOWN_MODEL_PROFILE
+
+
+def effort_from_env(profile: ModelProfile) -> Optional[str]:
+    """BEERGAME_EFFORT if set ("none" or "off" sends no effort), else the model's."""
+    value = os.environ.get("BEERGAME_EFFORT", "").strip().lower()
+    if not value:
+        return profile.effort
+    if value in ("none", "off"):
+        return None
+    if value not in EFFORT_LEVELS:
+        raise ValueError(f"BEERGAME_EFFORT must be one of {', '.join(EFFORT_LEVELS)} or none, "
+                         f"not {value!r}")
+    return value
+
 MAX_RETRIES = 3
 REQUEST_TIMEOUT_SECONDS = 60.0
 MAX_CONCURRENT_CALLS = 20
@@ -236,9 +279,10 @@ class AgentRuntime:
     """
 
     def __init__(self, *, api_key: Optional[str], model: str, max_output_tokens: int,
-                 fake: bool, meter: UsageMeter):
+                 fake: bool, meter: UsageMeter, effort: Optional[str] = None):
         self.model = model
         self.max_output_tokens = max_output_tokens
+        self.effort = effort
         self.fake = fake
         self.meter = meter
         self.semaphore = asyncio.Semaphore(MAX_CONCURRENT_CALLS)
@@ -247,12 +291,16 @@ class AgentRuntime:
 
     @classmethod
     def from_env(cls, api_key: Optional[str] = None) -> "AgentRuntime":
-        max_output_tokens = env_int("BEERGAME_MAX_OUTPUT_TOKENS", DEFAULT_MAX_OUTPUT_TOKENS)
+        model = os.environ.get("BEERGAME_MODEL") or DEFAULT_MODEL
+        profile = model_profile(model)
+        max_output_tokens = env_int("BEERGAME_MAX_OUTPUT_TOKENS", profile.max_output_tokens)
+        prices = Prices.from_env(profile.price_in_per_mtok, profile.price_out_per_mtok)
         return cls(api_key=api_key,
-                   model=os.environ.get("BEERGAME_MODEL") or DEFAULT_MODEL,
+                   model=model,
                    max_output_tokens=max_output_tokens,
+                   effort=effort_from_env(profile),
                    fake=env_flag("BEERGAME_FAKE_AI"),
-                   meter=UsageMeter(prices=Prices.from_env(), limits=Limits.from_env(),
+                   meter=UsageMeter(prices=prices, limits=Limits.from_env(),
                                     max_output_tokens=max_output_tokens))
 
     @property
@@ -281,7 +329,14 @@ class AgentRuntime:
         return {"model": "fake" if self.fake else self.model,
                 "agent_version": FAKE_AGENT_VERSION if self.fake else AGENT_VERSION,
                 "prompt_version": PROMPT_VERSION,
-                "max_output_tokens": self.max_output_tokens}
+                "max_output_tokens": self.max_output_tokens,
+                "effort": None if self.fake else self.effort}
+
+    def output_config(self) -> dict:
+        config = {"format": {"type": "json_schema", "schema": ANSWER_SCHEMA}}
+        if self.effort:
+            config["effort"] = self.effort
+        return config
 
     def _start_call(self, session_id: str) -> None:
         if not self.meter.start_call(session_id):
@@ -307,7 +362,7 @@ class AgentRuntime:
                     max_tokens=self.max_output_tokens,
                     system=system,
                     messages=messages,
-                    output_config={"format": {"type": "json_schema", "schema": ANSWER_SCHEMA}},
+                    output_config=self.output_config(),
                 )
             except anthropic.APIStatusError as error:
                 self.meter.refund_call(session_id)   # an error answer is not billed

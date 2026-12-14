@@ -29,7 +29,7 @@ services:
       - key: BEERGAME_AI_BUDGET_USD
         value: "10"
       - key: BEERGAME_MAX_OUTPUT_TOKENS
-        value: "700"
+        value: "2000"
       - key: BEERGAME_MAX_ROUNDS
         value: "60"
       - key: BEERGAME_MAX_PLAYERS

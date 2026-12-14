@@ -106,8 +106,8 @@ def test_game_records_agent_version_instructions_and_usage(start_app, fake_anthr
 
     meta = final["game_meta"]
     assert meta["game_num"] == 1 and meta["play_mode"] == "ai"
-    assert meta["agent"] == {"model": "claude-haiku-4-5-20251001", "agent_version": "v2",
-                             "prompt_version": "v3", "max_output_tokens": 700}
+    assert meta["agent"] == {"model": "claude-haiku-5-5", "agent_version": "v2",
+                             "prompt_version": "v3", "max_output_tokens": 2000, "effort": "low"}
     (team_instructions,) = meta["instructions"].values()
     assert team_instructions == INSTRUCTIONS
     # 16 calls with 100 input and 50 output tokens each (see conftest.FakeAnthropic).

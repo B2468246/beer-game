@@ -16,7 +16,7 @@ What it does:
   client, middleware and error handling as in a game),
 - with the SDK retries switched off (agents.MAX_RETRIES = 0), the server limit set to one
   call (BEERGAME_MAX_AI_CALLS=1) and a guard on the HTTP transport that refuses a second
-  request, so it sends exactly one request (a Haiku 4.5 call costs well under 1 cent),
+  request, so it sends exactly one request (a Claude Haiku 5.5 call costs well under 1 cent),
 - prints the order, the reasoning, stop_reason, request id and token usage.
 
 Exit code: 0 an AI decision, 1 a fallback (the game would use the incoming order),

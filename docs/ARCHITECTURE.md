@@ -345,7 +345,8 @@ Errors come back as `{"error": "<sentence for the user>"}` with the status code.
 
 One call to the Messages API per AI seat and week, through the official `anthropic`
 Python SDK, pinned to `anthropic==2.20.0` in `requirements.txt`. The default model is
-`claude-haiku-4-5-20251001` (`BEERGAME_MODEL` changes it).
+`claude-haiku-5-5` (`BEERGAME_MODEL` changes it). `agents.MODEL_PROFILES` holds the
+defaults that depend on the model (effort, output cap, prices), matched by prefix.
 
 How the request stays valid with this SDK and model (decided from the Claude API docs):
 
@@ -354,14 +355,17 @@ How the request stays valid with this SDK and model (decided from the Claude API
   samples at its default temperature (1.0). The first agent ran at temperature 0;
   keeping that would need an API-version override, which the SDK docs advise against.
   Agent v2 is a new agent version anyway, so its results are not pooled with v1.
-- Claude Haiku 4.5 has no `effort` parameter and runs without extended thinking when
-  `thinking` is omitted, so neither is sent. Text is read by content-block type, so a
-  model that returns thinking blocks still parses.
+- Claude Haiku 5.5 runs adaptive thinking by default, and thinking counts toward
+  `max_tokens`. As the migration guide advises for short answers, `thinking` is left
+  unset and `output_config.effort` is `low` (`BEERGAME_EFFORT` changes it), with a
+  `max_tokens` of 2000 that leaves room for the thinking. Text is read by content-block
+  type, so leading thinking blocks parse. Claude Haiku 4.5 has no `effort` parameter,
+  so none is sent for it, and it keeps its cap of 700.
 - The answer `{"reasoning": str, "order": int}` comes through structured outputs
   (`output_config.format` with a JSON schema). The schema cannot bound integers, so the
   order is clamped to 0..200 in code. A `refusal` or `max_tokens` stop, or an answer that
   does not parse, counts as a failed call.
-- `max_tokens` is `BEERGAME_MAX_OUTPUT_TOKENS` (default 700); the prompt asks for at
+- `max_tokens` is `BEERGAME_MAX_OUTPUT_TOKENS` (default 2000, Claude Haiku 4.5: 700); the prompt asks for at
   most about 120 words of reasoning.
 
 ### Prompt v3
@@ -421,8 +425,10 @@ for tests and local demos. It is never on by default.
 `AgentRuntime` holds the SDK client, a semaphore (at most 20 calls at once) and the
 `UsageMeter`. It is created in the app lifespan, so the semaphore belongs to the running
 event loop. `usage.UsageMeter` counts calls and tokens (from each response's `usage`)
-per session and for the process, and estimates cost from `BEERGAME_PRICE_IN_PER_MTOK`
-(default 1) and `BEERGAME_PRICE_OUT_PER_MTOK` (default 5) US dollars per million tokens.
+per session and for the process, and estimates cost from the model's list prices
+(Claude Haiku 5.5: 0.10 and 0.50 US dollars per million input and output tokens;
+Claude Haiku 4.5: 1 and 5), which `BEERGAME_PRICE_IN_PER_MTOK` and
+`BEERGAME_PRICE_OUT_PER_MTOK` override.
 Before a game with AI seats begins, `game.begin_game` reserves its projected calls (AI
 seats of all teams times the weeks after warm-up, `game.projected_ai_calls`) with
 `UsageMeter.reserve`; in the mixed mode only the AI seats count, including those of a

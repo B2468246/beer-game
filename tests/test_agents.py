@@ -32,6 +32,7 @@ def runtime(fake=False, meter=None, **kwargs):
     return AgentRuntime(api_key=None if fake else DUMMY_KEY,
                         model=kwargs.get("model", "claude-haiku-4-5-20251001"),
                         max_output_tokens=kwargs.get("max_output_tokens", 700),
+                        effort=kwargs.get("effort"),
                         fake=fake, meter=meter or UsageMeter())
 
 
@@ -218,7 +219,63 @@ def test_model_and_output_tokens_come_from_the_environment(monkeypatch):
 
     assert (ai.model, ai.max_output_tokens, ai.available) == ("claude-test-model", 300, False)
     assert ai.game_meta() == {"model": "claude-test-model", "agent_version": "v2",
-                              "prompt_version": "v3", "max_output_tokens": 300}
+                              "prompt_version": "v3", "max_output_tokens": 300, "effort": None}
+
+
+def test_default_model_is_haiku_5_5_with_low_effort_and_its_prices(monkeypatch):
+    for name in ("BEERGAME_MODEL", "BEERGAME_MAX_OUTPUT_TOKENS", "BEERGAME_EFFORT",
+                 "BEERGAME_PRICE_IN_PER_MTOK", "BEERGAME_PRICE_OUT_PER_MTOK"):
+        monkeypatch.delenv(name, raising=False)
+
+    ai = AgentRuntime.from_env()
+
+    assert (ai.model, ai.max_output_tokens, ai.effort) == ("claude-haiku-5-5", 2000, "low")
+    assert (ai.meter.prices.in_per_mtok, ai.meter.prices.out_per_mtok) == (0.10, 0.50)
+    assert ai.meter.max_output_tokens == 2000
+
+
+def test_haiku_4_5_keeps_its_own_defaults_and_sends_no_effort(monkeypatch):
+    monkeypatch.setenv("BEERGAME_MODEL", "claude-haiku-4-5-20251001")
+    for name in ("BEERGAME_MAX_OUTPUT_TOKENS", "BEERGAME_EFFORT",
+                 "BEERGAME_PRICE_IN_PER_MTOK", "BEERGAME_PRICE_OUT_PER_MTOK"):
+        monkeypatch.delenv(name, raising=False)
+
+    ai = AgentRuntime.from_env()
+
+    assert (ai.max_output_tokens, ai.effort) == (700, None)
+    assert (ai.meter.prices.in_per_mtok, ai.meter.prices.out_per_mtok) == (1.0, 5.0)
+    assert "effort" not in ai.output_config()
+
+
+@pytest.mark.parametrize("value, expected", [("medium", "medium"), ("none", None), ("OFF", None)])
+def test_effort_comes_from_the_environment(monkeypatch, value, expected):
+    monkeypatch.delenv("BEERGAME_MODEL", raising=False)
+    monkeypatch.setenv("BEERGAME_EFFORT", value)
+
+    assert AgentRuntime.from_env().effort == expected
+
+
+def test_an_unknown_effort_stops_the_server(monkeypatch):
+    monkeypatch.setenv("BEERGAME_EFFORT", "turbo")
+
+    with pytest.raises(ValueError, match="BEERGAME_EFFORT"):
+        AgentRuntime.from_env()
+
+
+@pytest.mark.asyncio
+async def test_haiku_5_5_request_shape(fake_anthropic):
+    fake_anthropic.responder = lambda body: answer(10)
+
+    decision = await runtime(model="claude-haiku-5-5", max_output_tokens=2000,
+                             effort="low").decide(seat(), SESSION)
+
+    (body,) = fake_anthropic.requests
+    assert decision.order == 10
+    assert body["model"] == "claude-haiku-5-5"
+    assert body["max_tokens"] == 2000
+    assert body["output_config"] == {"format": {"type": "json_schema", "schema": ANSWER_SCHEMA},
+                                     "effort": "low"}
+    assert not {"temperature", "top_p", "top_k", "thinking"} & set(body)
 
 
 @pytest.mark.asyncio

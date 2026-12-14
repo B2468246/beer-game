@@ -1,8 +1,9 @@
 """Metering of AI calls: tokens and estimated cost per session and for the whole process.
 
 Token counts come from the `usage` field of each API response. The cost is an
-estimate from the prices in BEERGAME_PRICE_IN_PER_MTOK and
-BEERGAME_PRICE_OUT_PER_MTOK (US dollars per million tokens).
+estimate from the model's list prices (agents.MODEL_PROFILES), which
+BEERGAME_PRICE_IN_PER_MTOK and BEERGAME_PRICE_OUT_PER_MTOK (US dollars per million
+tokens) override.
 
 Before an AI game starts, its projected calls are reserved against the limits
 (BEERGAME_MAX_AI_CALLS, optional BEERGAME_AI_BUDGET_USD), so games running at the same
@@ -45,9 +46,10 @@ class Prices:
     out_per_mtok: float = 5.0
 
     @classmethod
-    def from_env(cls) -> "Prices":
-        return cls(in_per_mtok=env_float("BEERGAME_PRICE_IN_PER_MTOK", 1.0),
-                   out_per_mtok=env_float("BEERGAME_PRICE_OUT_PER_MTOK", 5.0))
+    def from_env(cls, in_per_mtok: float = 1.0, out_per_mtok: float = 5.0) -> "Prices":
+        """The given model prices, unless BEERGAME_PRICE_IN/OUT_PER_MTOK override them."""
+        return cls(in_per_mtok=env_float("BEERGAME_PRICE_IN_PER_MTOK", in_per_mtok),
+                   out_per_mtok=env_float("BEERGAME_PRICE_OUT_PER_MTOK", out_per_mtok))
 
     def cost_usd(self, input_tokens: float, output_tokens: float) -> float:
         return (input_tokens * self.in_per_mtok + output_tokens * self.out_per_mtok) / 1_000_000
