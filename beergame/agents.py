@@ -30,6 +30,7 @@ How the request stays valid (anthropic==2.20.0, default model claude-haiku-4-5-2
 import asyncio
 import json
 import logging
+import math
 import os
 from dataclasses import dataclass
 from typing import Optional
@@ -192,6 +193,8 @@ def decision_from_response(response: anthropic.types.Message, seat: Seat) -> Age
     except (AttributeError, ValueError, KeyError, TypeError):
         return fallback_decision(seat, "invalid_output")
     if isinstance(order, bool) or not isinstance(order, (int, float)) or not isinstance(reasoning, str):
+        return fallback_decision(seat, "invalid_output")
+    if isinstance(order, float) and not math.isfinite(order):  # NaN, Infinity, 1e400
         return fallback_decision(seat, "invalid_output")
     return AgentDecision(order=clamp_order(order), reasoning=reasoning.strip())
 

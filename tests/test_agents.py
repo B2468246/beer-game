@@ -147,7 +147,8 @@ def test_week_message_lists_the_last_five_weeks():
 
 # ── Parsing the answer ───────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("order, expected", [(12, 12), (5000, 200), (-3, 0), (7.6, 8)])
+@pytest.mark.parametrize("order, expected", [(12, 12), (5000, 200), (-3, 0), (7.6, 8),
+                                             (10 ** 400, 200)])
 def test_answer_order_is_clamped(order, expected):
     decision = decision_from_response(message(answer(order, "  Short reason. ")), seat())
 
@@ -169,6 +170,11 @@ def test_text_is_read_by_block_type():
     json.dumps({"reasoning": "x", "order": "8"}),
     json.dumps({"reasoning": "x", "order": True}),
     json.dumps([8]),
+    # json.loads reads these non-standard numbers as floats that are no whole number
+    '{"reasoning": "x", "order": NaN}',
+    '{"reasoning": "x", "order": Infinity}',
+    '{"reasoning": "x", "order": -Infinity}',
+    '{"reasoning": "x", "order": 1e400}',
 ])
 def test_unreadable_answer_falls_back_to_the_incoming_order(text):
     decision = decision_from_response(message(text), seat(incoming_order=11))
