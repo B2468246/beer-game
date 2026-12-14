@@ -254,6 +254,45 @@ async def test_transient_errors_are_retried_then_fall_back(fake_anthropic, statu
     assert meter.session_report(SESSION)["calls"] == 0
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body, content_type", [
+    (b"<html><body>Proxy login</body></html>", "text/html"),  # the SDK returns the text
+    (b"{not json", "application/json"),                       # the SDK raises a JSON error
+    (b'{"error": "bad gateway"}', "application/json"),        # a Message without its fields
+    (b'{"type": "message", "usage": {"input_tokens": 12, "output_tokens": 3}}',
+     "application/json"),
+])
+async def test_a_200_answer_that_is_not_a_message_falls_back(fake_anthropic, body, content_type):
+    """A proxy, a block page or a misconfigured gateway can answer 200 with something else."""
+    fake_anthropic.responder = lambda request_body: httpx2.Response(
+        200, content=body, headers={"content-type": content_type})
+    meter = UsageMeter()
+
+    decision = await runtime(meter=meter).decide(seat(incoming_order=9), SESSION)
+
+    assert (decision.order, decision.ai_fallback, decision.ai_error) == (9, True,
+                                                                         "unexpected_response")
+    assert len(fake_anthropic.requests) == 1
+    # Nobody knows whether the API billed it: one call at its worst case, no longer in flight.
+    assert meter.in_flight == {}
+    assert meter.session_report(SESSION)["calls"] == 1
+    assert (meter.total.input_tokens, meter.total.output_tokens) == (1500, 700)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("content", [[{"type": "text"}], [1]])
+async def test_a_message_with_unreadable_content_falls_back(fake_anthropic, content):
+    answer_body = {"type": "message", "content": content, "stop_reason": "end_turn",
+                   "usage": {"input_tokens": 12, "output_tokens": 3}}
+    fake_anthropic.responder = lambda request_body: httpx2.Response(200, json=answer_body)
+    meter = UsageMeter()
+
+    decision = await runtime(meter=meter).decide(seat(incoming_order=9), SESSION)
+
+    assert (decision.order, decision.ai_fallback, decision.ai_error) == (9, True, "invalid_output")
+    assert (meter.total.input_tokens, meter.total.output_tokens) == (12, 3)
+
+
 def test_timeouts_and_connection_errors_are_transient():
     request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
 

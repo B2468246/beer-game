@@ -16,8 +16,9 @@ call:
 - the API answers with an error status: nothing was billed, so the call is taken back
   and returns to the reservation (a game paused by such an error can resume);
 - the call is cut off (End game, shutdown) or gets no answer (a timeout, a lost
-  connection): the API may still bill it, so it stays counted at its worst case (the
-  average input of the answered calls, full output budget);
+  connection, a 200 answer that is not a Message): the API may still bill it, so it
+  stays counted at its worst case (the average input of the answered calls, full
+  output budget);
 - a call without a reserved call left must fit the limits like a new game, otherwise
   it is not sent. The limits are therefore a hard stop.
 Until it ends, a call is in flight and counts against the budget at its worst case, as

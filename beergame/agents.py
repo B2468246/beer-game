@@ -19,10 +19,12 @@ How the request stays valid (anthropic==2.20.0, default model claude-haiku-4-5-2
   message text:
   fatal (401, 402, 403, spend limit, other 4xx) -> AgentUnavailableError, which the
   game loop turns into a pause; anything else -> a fallback order for this call only.
+  A 200 answer that is not a Message (a proxy's or block page, a gateway's own JSON;
+  the SDK does not validate answers) gives a fallback order too ("unexpected_response").
 - Every call is metered when it is sent (see usage.py): an error answer is taken back,
-  a call cut off by End game or left without an answer (timeout, lost connection)
-  stays counted at its worst case. A call that the server's limits no longer allow is
-  not sent; the game pauses with kind "limit".
+  a call cut off by End game or left without an answer (timeout, lost connection, a
+  200 answer that is not a Message) stays counted at its worst case. A call that the
+  server's limits no longer allow is not sent; the game pauses with kind "limit".
 """
 
 import asyncio
@@ -166,14 +168,28 @@ def fake_decision(seat: Seat) -> AgentDecision:
                          reasoning=f"Demo agent: ordered the incoming order of {order} units.")
 
 
+def answer_tokens(response: object) -> Optional[tuple[int, int]]:
+    """(input, output) tokens of a 200 answer that is a Message, otherwise None.
+
+    A proxy, a block page or a misconfigured gateway can answer 200 with something else:
+    the SDK then returns the text of an answer that is not JSON, or a Message without its
+    fields for JSON of another shape (it does not validate answers)."""
+    if not isinstance(response, anthropic.types.Message) \
+            or not isinstance(getattr(response, "content", None), list):
+        return None
+    usage = getattr(response, "usage", None)
+    tokens = (getattr(usage, "input_tokens", None), getattr(usage, "output_tokens", None))
+    return tokens if all(isinstance(n, int) for n in tokens) else None
+
+
 def decision_from_response(response: anthropic.types.Message, seat: Seat) -> AgentDecision:
     if response.stop_reason in ("refusal", "max_tokens"):
         return fallback_decision(seat, response.stop_reason)
-    text = "".join(block.text for block in response.content if block.type == "text")
     try:
+        text = "".join(block.text for block in response.content if block.type == "text")
         answer = json.loads(text)
         order, reasoning = answer["order"], answer["reasoning"]
-    except (ValueError, KeyError, TypeError):
+    except (AttributeError, ValueError, KeyError, TypeError):
         return fallback_decision(seat, "invalid_output")
     if isinstance(order, bool) or not isinstance(order, (int, float)) or not isinstance(reasoning, str):
         return fallback_decision(seat, "invalid_output")
@@ -276,14 +292,16 @@ class AgentRuntime:
         if client is None:
             raise AgentUnavailableError("no_key", FATAL_DETAILS["no_key"])
         role = seat.view["role"]
+        system = system_prompt(role, seat.settings, seat.instructions)
+        messages = [{"role": "user", "content": week_message(seat.view, seat.history)}]
         async with self.semaphore:
             self._start_call(session_id)
             try:
                 response = await client.messages.create(
                     model=self.model,
                     max_tokens=self.max_output_tokens,
-                    system=system_prompt(role, seat.settings, seat.instructions),
-                    messages=[{"role": "user", "content": week_message(seat.view, seat.history)}],
+                    system=system,
+                    messages=messages,
                     output_config={"format": {"type": "json_schema", "schema": ANSWER_SCHEMA}},
                 )
             except anthropic.APIStatusError as error:
@@ -295,11 +313,17 @@ class AgentRuntime:
             except anthropic.APIError as error:      # no usable answer: counted the same
                 self.meter.cut_off_call(session_id)
                 return self._failed(error, seat)
+            except ValueError as error:              # a 200 answer that is not JSON
+                self.meter.cut_off_call(session_id)
+                return self._not_a_message(seat, type(error).__name__)
             except asyncio.CancelledError:           # cut off by End game or shutdown
                 self.meter.cut_off_call(session_id)
                 raise
-        self.meter.finish_call(session_id, response.usage.input_tokens,
-                               response.usage.output_tokens)
+        tokens = answer_tokens(response)
+        if tokens is None:                           # a 200 answer that is no Message
+            self.meter.cut_off_call(session_id)
+            return self._not_a_message(seat, type(response).__name__)
+        self.meter.finish_call(session_id, *tokens)
         decision = decision_from_response(response, seat)
         if decision.ai_fallback:
             log.warning("AI answer unusable (%s) for %s, request %s",
@@ -316,6 +340,11 @@ class AgentRuntime:
             detail = FATAL_DETAILS[kind].format(model=self.model, status=status)
             raise AgentUnavailableError(kind, detail, request_id) from error
         return fallback_decision(seat, kind)
+
+    def _not_a_message(self, seat: Seat, what: str) -> AgentDecision:
+        log.warning("AI call for %s got a 200 answer that is not a message (%s)",
+                    seat.view["role"], what)
+        return fallback_decision(seat, "unexpected_response")
 
     async def aclose(self) -> None:
         for client in [self._client, *self._session_clients.values()]:

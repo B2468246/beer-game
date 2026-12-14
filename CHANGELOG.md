@@ -112,6 +112,9 @@ An English rebuild of the prototype so that instructors elsewhere can try it.
 - The results show the AI usage after the unused calls are released; an AI error during
   the instructor's pause replaces the pause reason; shutting down with a running game
   no longer logs an error.
+- A 200 answer that is not a message from Claude (a proxy's or block page, a gateway's
+  own JSON) no longer ends the game: that seat falls back to its incoming order, and the
+  call counts at its worst case instead of staying in flight.
 
 ### Removed
 

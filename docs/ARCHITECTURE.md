@@ -398,7 +398,9 @@ SDK error class, never by message text (`agents.failure_kind`):
   lost or counted twice.
 - Anything else, after retries: that seat orders its incoming order of the week, and the
   record gets `ai_fallback=true` and `ai_error` (for example `overloaded`). The
-  instructor's leaderboard and session overview show a badge.
+  instructor's leaderboard and session overview show a badge. A 200 answer that is not
+  a Message (a proxy's or block page, a gateway's own JSON; the SDK does not validate
+  answers) is such a failure too, `unexpected_response` (`agents.answer_tokens`).
 
 Failures are logged with the request id, never with the key. If the week loop itself
 crashes, the game ends, the weeks played are kept, and the instructor is told.
@@ -433,7 +435,8 @@ or requests that never left, none of them billed). An answer adds its
 tokens (`finish_call`). An error answer (`anthropic.APIStatusError`) was not billed: the
 call is taken back and returns to the reservation (`refund_call`), so a game paused by
 a rejected key can resume. A call cut off by End game or a shutdown, and a call that
-got no answer (a timeout or connection error), may still be billed: it stays counted
+got no answer (a timeout or connection error, a 200 answer that is not a Message), may
+still be billed: it stays counted
 with the average input and the full output cap (`cut_off_call`). The average input
 comes from the answered calls only (`UsageMeter.answered`), so calls still waiting for
 their answer and these worst-case bookings do not lower it; before the first answer it
