@@ -70,7 +70,10 @@ An English rebuild of the prototype so that instructors elsewhere can try it.
   all players does not reset the session's number of games. Games on an instructor's
   own key no longer use up the server's limits. The average input per call that the
   budget check and the worst case use comes from answered calls only, so calls still
-  waiting for their answer no longer make the budget count too little.
+  waiting for their answer no longer make the budget count too little. Those calls
+  count against the budget at their worst case until they end, so a game started
+  while others have calls in flight can no longer take the budget past its limit; the
+  budget left subtracts the reserved calls, as the calls left do.
 - `scripts/run-local.sh`: a variable set on the command line wins over `.env`. The
   README clones the `english-prototype` branch, says that a lone tester in Humans + AI
   agents plays the first ticked role, and that all teams play each week together.

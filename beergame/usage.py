@@ -18,6 +18,8 @@ are part of it). It counts when it is sent and uses up one reserved call:
   average input of the answered calls, full output budget);
 - a call without a reserved call left must fit the limits like a new game, otherwise
   it is not sent. The limits are therefore a hard stop.
+Until it ends, a call is in flight and counts against the budget at its worst case, as
+reserved calls do.
 
 Sessions that use an instructor's own key (BEERGAME_ALLOW_UI_KEY) are metered per
 session but do not count against the server's limits, which protect the server's key.
@@ -80,6 +82,7 @@ class UsageMeter:
     total: Usage = field(default_factory=Usage)
     sessions: dict[str, Usage] = field(default_factory=dict)
     reserved: dict[str, int] = field(default_factory=dict)  # calls held per session
+    in_flight: dict[str, int] = field(default_factory=dict)  # sent, not ended, per session
     own_key: set[str] = field(default_factory=set)          # sessions on their own key
     # The measured input of the answered calls on the server key. The average input per
     # call comes from these alone: calls still waiting for their answer and the worst
@@ -103,17 +106,20 @@ class UsageMeter:
                 self.reserved[session_id] -= 1
             elif self.check_capacity(1) is not None:
                 return False
+            self.in_flight[session_id] = self.in_flight.get(session_id, 0) + 1
         self._add(session_id, 1)
         return True
 
     def finish_call(self, session_id: str, input_tokens: int, output_tokens: int) -> None:
         """Add the tokens of an answered call."""
+        self._end_call(session_id)
         self._add(session_id, 0, input_tokens, output_tokens)
         if self.uses_server_key(session_id):
             self.answered.add(1, input_tokens, output_tokens)
 
     def refund_call(self, session_id: str) -> None:
         """The API answered with an error, so nothing was billed: take the call back."""
+        self._end_call(session_id)
         self._add(session_id, -1)
         if self.uses_server_key(session_id) and session_id in self.reserved:
             self.reserved[session_id] += 1
@@ -121,7 +127,16 @@ class UsageMeter:
     def cut_off_call(self, session_id: str) -> None:
         """A call cut off before its answer, or one that got none (timeout, lost
         connection), may still be billed: count its worst case."""
+        self._end_call(session_id)
         self._add(session_id, 0, round(self._input_tokens_per_call()), self.max_output_tokens)
+
+    def _end_call(self, session_id: str) -> None:
+        """A call of start_call is no longer in flight."""
+        left = self.in_flight.get(session_id, 0) - 1
+        if left > 0:
+            self.in_flight[session_id] = left
+        else:
+            self.in_flight.pop(session_id, None)
 
     def capacity_refusal(self, session_id: str, calls: int) -> Optional[str]:
         """Why `calls` more calls of this session do not fit the limits, or None."""
@@ -150,18 +165,26 @@ class UsageMeter:
         return self._report(self.total)
 
     def limits_report(self) -> dict:
-        """The server's limits and what is left of them, for the instructor."""
+        """The server's limits and what is left of them, for the instructor. Like the
+        calls left, the budget left is what a new game could use."""
         budget = self.limits.budget_usd
-        spent = self.prices.cost_usd(self.total.input_tokens, self.total.output_tokens)
         return {"max_calls": self.limits.max_calls,
                 "calls_reserved": self._reserved_calls(),
                 "calls_left": max(0, self.limits.max_calls - self.total.calls
                                   - self._reserved_calls()),
                 "budget_usd": budget,
-                "budget_left_usd": None if budget is None else round(max(0.0, budget - spent), 4)}
+                "budget_left_usd": None if budget is None
+                else round(max(0.0, budget - self._committed_usd()), 4)}
 
     def _reserved_calls(self) -> int:
         return sum(self.reserved.values())
+
+    def _committed_usd(self) -> float:
+        """The cost booked so far plus the worst case of the calls in flight and of the
+        calls reserved by running games."""
+        open_calls = sum(self.in_flight.values()) + self._reserved_calls()
+        return (self.prices.cost_usd(self.total.input_tokens, self.total.output_tokens)
+                + self.projected_cost_usd(open_calls))
 
     def _report(self, usage: Usage) -> dict:
         return {**asdict(usage),
@@ -183,7 +206,8 @@ class UsageMeter:
     def check_capacity(self, projected_calls: int) -> Optional[str]:
         """None if `projected_calls` more calls fit the limits, otherwise the reason why not.
 
-        Calls reserved by games that are still running count as used.
+        Calls reserved by games that are still running count as used, and so do calls in
+        flight (at their worst case: total.calls already holds them, their tokens not).
         """
         held = self._reserved_calls()
         if self.total.calls + held + projected_calls > self.limits.max_calls:
@@ -193,8 +217,7 @@ class UsageMeter:
                     f"works; fewer weeks or teams need fewer calls.")
         budget = self.limits.budget_usd
         if budget is not None:
-            spent = (self.prices.cost_usd(self.total.input_tokens, self.total.output_tokens)
-                     + self.projected_cost_usd(held))
+            spent = self._committed_usd()
             if spent + self.projected_cost_usd(projected_calls) > budget:
                 return (f"This game could cost up to ${self.projected_cost_usd(projected_calls):.2f}, "
                         f"but only ${max(0.0, budget - spent):.2f} of the ${budget:.2f} "

@@ -240,6 +240,7 @@ class AgentRuntime:
         """One seat's order for one week. Raises AgentUnavailableError on fatal errors."""
         if self.fake:
             self._start_call(session_id)
+            self.meter.finish_call(session_id, 0, 0)
             return fake_decision(seat)
         client = self._session_clients.get(session_id) or self._client
         if client is None:

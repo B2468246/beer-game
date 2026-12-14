@@ -428,7 +428,10 @@ got no answer (a timeout or connection error), may still be billed: it stays cou
 with the average input and the full output cap (`cut_off_call`). The average input
 comes from the answered calls only (`UsageMeter.answered`), so calls still waiting for
 their answer and these worst-case bookings do not lower it; before the first answer it
-is 1,500 tokens (`DEFAULT_INPUT_TOKENS_PER_CALL`). A call
+is 1,500 tokens (`DEFAULT_INPUT_TOKENS_PER_CALL`). Until it ends, a call is in flight
+(`UsageMeter.in_flight`, up to 20 at once): the budget check and the budget left count it
+at that worst case, like the reserved calls, because its tokens are not booked yet
+(`UsageMeter._committed_usd`). A call
 for which no reserved call is left must fit the limits like a new game, otherwise it is
 not sent and the game pauses with kind `limit`; so the limits are a hard stop. Sessions
 on an instructor's own key (`UsageMeter.own_key`) are metered per session only and

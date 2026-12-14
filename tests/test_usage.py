@@ -181,6 +181,64 @@ def test_calls_in_flight_do_not_dilute_the_average_input():
     assert meter.projected_cost_usd(1) == pytest.approx((1000 * 1.0 + 700 * 5.0) / 1e6)
 
 
+# ── Calls in flight count against the budget (R-SEC-01a-INFLIGHT) ────────────
+
+WORST_CALL_USD = (DEFAULT_INPUT_TOKENS_PER_CALL * 1.0 + 700 * 5.0) / 1e6
+
+
+def test_calls_in_flight_count_against_the_budget():
+    meter = UsageMeter(limits=Limits(max_calls=10_000, budget_usd=round(40 * WORST_CALL_USD, 6)))
+    assert meter.reserve("a", 40) is None
+    for _ in range(20):
+        assert meter.start_call("a")
+
+    # 20 calls in flight and 20 reserved: the budget is used up until they end.
+    assert "AI budget" in meter.reserve("b", 20)
+    assert meter.limits_report()["budget_left_usd"] == 0
+    for _ in range(20):
+        meter.cut_off_call("a")
+    for _ in range(20):
+        assert meter.start_call("a")
+        meter.cut_off_call("a")
+    meter.release("a")
+
+    # Every call at its worst case still fits the budget.
+    booked = meter.prices.cost_usd(meter.total.input_tokens, meter.total.output_tokens)
+    assert booked == pytest.approx(40 * WORST_CALL_USD)
+    assert booked <= meter.limits.budget_usd + 1e-9
+
+
+def test_the_budget_left_counts_calls_in_flight_until_they_end():
+    meter = UsageMeter(limits=Limits(max_calls=100, budget_usd=1.0))
+    assert meter.start_call("s") and meter.start_call("s") and meter.start_call("s")
+    assert meter.limits_report()["budget_left_usd"] == pytest.approx(1.0 - 3 * WORST_CALL_USD)
+
+    meter.finish_call("s", 1000, 100)    # answered: its real cost
+    meter.refund_call("s")               # an error answer: nothing
+    meter.cut_off_call("s")              # no answer: the worst case at the average input
+
+    worst_at_average = (1000 * 1.0 + 700 * 5.0) / 1e6
+    assert meter.limits_report()["budget_left_usd"] == pytest.approx(
+        1.0 - (1000 * 1.0 + 100 * 5.0) / 1e6 - worst_at_average, abs=1e-4)
+    assert meter.check_capacity(1) is None
+
+
+@pytest.mark.asyncio
+async def test_calls_of_the_demo_agent_do_not_stay_in_flight():
+    from beergame.agents import AgentRuntime, Seat
+
+    meter = UsageMeter(limits=Limits(max_calls=100, budget_usd=WORST_CALL_USD))
+    ai = AgentRuntime(api_key=None, model="m", max_output_tokens=700, fake=True, meter=meter)
+    seat = Seat(view={"role": "Retailer", "incoming_order": 4}, history=[], instructions="",
+                settings={})
+
+    for _ in range(5):
+        await ai.decide(seat, "s")
+
+    assert meter.limits_report()["budget_left_usd"] == pytest.approx(WORST_CALL_USD)
+    assert meter.check_capacity(1) is None
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("network_error", [httpx2.ReadTimeout, httpx2.ConnectError])
 async def test_a_call_without_an_answer_counts_its_worst_case(fake_anthropic, network_error):
