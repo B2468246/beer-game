@@ -1,4 +1,11 @@
-"""The game loop: runs every team week by week and collects AI or human orders.
+"""The game loop: one week step for every play mode.
+
+Every week, every team first receives and ships (engine steps 1 and 2). Then every
+seat decides on the same post-shipping view (engine.seat_view): a human seat through
+the order form, an AI seat through its agent, both at the same time. During warm-up
+weeks every order is fixed. Then the orders are placed and costs booked (steps 4, 5).
+
+Who decides a seat is stored per team in team["controllers"] ({role: "human" | "ai"}).
 
 All functions work on the currently bound session (see store.state).
 """
@@ -11,22 +18,25 @@ from typing import Optional
 from . import access, agents, views
 from .agents import AgentUnavailableError, Seat
 from .config import HUMAN_ORDER_TIMEOUT_SECONDS, ROLES, WEEK_PAUSE_SECONDS
-from .engine import (bullwhip, displayed_incoming, generate_demand_sequence, new_team_state,
-                     place_orders, seat_view, stage_demands, start_week)
-from .results import compute_prizes, get_cumulative_teams_summary, get_teams_summary
+from .engine import (generate_demand_sequence, new_team_state, place_orders, seat_view,
+                     stage_demands, start_week)
+from .results import compute_prizes, get_teams_summary, player_standings
 from .store import bound_session, current_session_id, save_state, state
 from .teams import team_sizes
 from .ws import broadcast
 
 log = logging.getLogger("beergame.game")
 
+HUMAN = "human"
+AI = "ai"
+WARM_UP = "warm_up"   # the controller recorded for fixed warm-up orders
+
 GAME_CRASHED_DETAIL = ("The game stopped because of an unexpected server error. "
                        "The weeks played so far are kept.")
 GAME_STILL_RUNNING = "The previous game is still finishing. Try again in a moment."
 
-# Human mode: orders submitted for the open week, {session_id: {team_id: {role: order}}},
-# and the event that fires once every role of every team has submitted.
-pending_human_orders: dict[str, dict] = {}
+# Fires once every human seat has submitted its order for the open week, per session.
+# The open week itself (requests and orders so far) is state["open_week"].
 human_orders_ready: dict[str, asyncio.Event] = {}
 
 # The running week loop per session, and the event that ends a pause.
@@ -34,13 +44,24 @@ running_games: dict[str, asyncio.Task] = {}
 resume_events: dict[str, asyncio.Event] = {}
 
 
-def is_human_game() -> bool:
-    return state["settings"]["play_mode"] == "human"
+# ── Seats and starting a game ────────────────────────────────────────────────
+
+def seat_controllers() -> dict[str, str]:
+    """Who decides each role's order in a full team under the session's play mode."""
+    source = HUMAN if state["settings"]["play_mode"] == "human" else AI
+    return {role: source for role in ROLES}
+
+
+def decision_weeks() -> int:
+    """Weeks in which the seats decide (the warm-up weeks have fixed orders)."""
+    settings = state["settings"]
+    return max(0, settings["rounds"] - settings["warm_up_weeks"])
 
 
 def projected_ai_calls(team_count: int) -> int:
-    """AI calls a game needs at most: one per AI seat and week."""
-    return 0 if is_human_game() else team_count * len(ROLES) * state["settings"]["rounds"]
+    """AI calls a game needs at most: one per AI seat and decision week."""
+    ai_seats = sum(1 for source in seat_controllers().values() if source == AI)
+    return team_count * ai_seats * decision_weeks()
 
 
 def no_more_games() -> Optional[str]:
@@ -54,19 +75,19 @@ def no_more_games() -> Optional[str]:
 
 def cannot_start(player_count: int) -> Optional[str]:
     """Why a game with `player_count` players cannot start now, or None (no state change)."""
-    if is_human_game():
+    calls = projected_ai_calls(len(team_sizes(player_count)))
+    if not calls:
         return no_more_games()
     if not agents.runtime().available_for(current_session_id.get()):
         return access.policy().ai_unavailable_reason()
-    calls = projected_ai_calls(len(team_sizes(player_count)))
     return no_more_games() or agents.runtime().meter.check_capacity(calls)
 
 
 async def begin_game() -> Optional[str]:
     """Move from designing to playing and start the week loop in the background.
 
-    Returns why the game cannot begin, or None. An AI game first reserves its projected
-    AI calls; the loop releases what is left when it ends.
+    Returns why the game cannot begin, or None. A game with AI seats first reserves
+    its projected AI calls; the loop releases what is left when it ends.
     """
     sid = current_session_id.get()
     if state["phase"] != "designing":
@@ -75,17 +96,20 @@ async def begin_game() -> Optional[str]:
     if task is not None and not task.done():
         return GAME_STILL_RUNNING
     refusal = cannot_start(len(state["players"]))
-    if refusal is None and not is_human_game():
-        refusal = agents.runtime().meter.reserve(sid, projected_ai_calls(len(state["teams"])))
+    calls = projected_ai_calls(len(state["teams"]))
+    if refusal is None and calls:
+        refusal = agents.runtime().meter.reserve(sid, calls)
     if refusal:
         return refusal
 
-    is_human = is_human_game()
     state["phase"] = "playing"
     state["pause"] = None
     state["game_error"] = None
+    state["open_week"] = None
     state["demand_sequence"] = generate_demand_sequence(state["settings"])
-    state["game_meta"] = _game_meta(is_human)
+    for team in state["teams"]:
+        team["controllers"] = seat_controllers()
+    state["game_meta"] = _game_meta()
 
     for player in state["players"].values():
         player["games_played"] = player.get("games_played", 0) + 1
@@ -104,14 +128,19 @@ def _instructions(team: dict, role: str) -> str:
     return player.get("custom_prompts", {}).get(role, "")
 
 
-def _game_meta(is_human: bool) -> dict:
-    """Who plays this game: the agent version and the instructions per team and role."""
+def _ai_roles(team: dict) -> list[str]:
+    return [role for role in ROLES if team["controllers"][role] == AI]
+
+
+def _game_meta() -> dict:
+    """Who plays this game: the agent version and the instructions per team and AI seat."""
     meta = {"game_num": len(state.get("game_history", [])) + 1,
-            "play_mode": "human" if is_human else "ai",
+            "play_mode": state["settings"]["play_mode"],
             "agent": None, "instructions": {}}
-    if not is_human:
+    if any(_ai_roles(team) for team in state["teams"]):
         meta["agent"] = agents.runtime().game_meta()
-        meta["instructions"] = {team["id"]: {role: _instructions(team, role) for role in ROLES}
+        meta["instructions"] = {team["id"]: {role: _instructions(team, role)
+                                             for role in _ai_roles(team)}
                                 for team in state["teams"]}
     return meta
 
@@ -124,6 +153,7 @@ async def _run_in_session(sid: str):
         except Exception:
             log.exception("Game loop crashed in session %s", sid)
             state["phase"] = "finished"
+            state["open_week"] = None
             state["game_error"] = GAME_CRASHED_DETAIL
             save_state()
             await broadcast({"type": "error", "message": "game_crashed",
@@ -159,29 +189,22 @@ async def resume_game() -> bool:
     return True
 
 
+# ── The weeks ────────────────────────────────────────────────────────────────
+
 async def run_game():
     """Play every week for every team, then announce the results."""
     settings = state["settings"]
     n_rounds = settings["rounds"]
-    demand_seq = state["demand_sequence"]
 
     team_states = {}
     for team in state["teams"]:
         team_states[team["id"]] = new_team_state(settings)
         state["rounds_data"][team["id"]] = {role: [] for role in ROLES}
 
-    is_human = is_human_game()
-
     for week in range(1, n_rounds + 1):
         state["current_round"] = week
-        customer_demand = demand_seq[week - 1]
-
-        if is_human:
-            await _play_week_human(team_states, week, customer_demand, settings)
-        else:
-            await _play_week_ai(team_states, week, customer_demand, settings)
-            state["ai_usage"] = agents.runtime().meter.session_report(current_session_id.get())
-
+        await play_week(team_states, week, state["demand_sequence"][week - 1], settings)
+        state["ai_usage"] = agents.runtime().meter.session_report(current_session_id.get())
         save_state()
         await broadcast({
             "type": "round_complete",
@@ -192,68 +215,100 @@ async def run_game():
         })
         await asyncio.sleep(WEEK_PAUSE_SECONDS)
 
-    await _finish_game(team_states)
+    await _finish_game()
 
 
-async def _finish_game(team_states: dict):
+async def play_week(team_states: dict, week: int, customer_demand: int, settings: dict):
+    """One week for every team: receive and ship, decide, place orders and book costs."""
+    week_views, shipped = {}, {}
+    for team in state["teams"]:
+        tid = team["id"]
+        ts = team_states[tid]
+        demands = stage_demands(customer_demand, state["rounds_data"][tid], settings)
+        incoming, shipped[tid] = start_week(ts, demands)
+        week_views[tid] = {role: seat_view(ts, role, week, demands, incoming, settings)
+                           for role in ROLES}
+
+    warm_up = week <= settings["warm_up_weeks"]
+    await broadcast({"type": "round_processing", "round": week, "total_rounds": settings["rounds"],
+                     "warm_up_order": settings["initial_pipeline"] if warm_up else None})
+    if warm_up:
+        decisions = {tid: {role: _warm_up_decision(settings) for role in ROLES}
+                     for tid in week_views}
+    else:
+        decisions = await _decide(week, week_views, settings)
+
+    for team in state["teams"]:
+        tid = team["id"]
+        orders = {role: order for role, (order, _) in decisions[tid].items()}
+        notes = {role: note for role, (_, note) in decisions[tid].items()}
+        records = place_orders(team_states[tid], week, week_views[tid], shipped[tid],
+                               orders, notes, settings)
+        for role in ROLES:
+            state["rounds_data"][tid][role].append(records[role])
+
+
+def _warm_up_decision(settings: dict) -> tuple[int, dict]:
+    return settings["initial_pipeline"], {"reasoning": "", "controller": WARM_UP,
+                                          "ai_fallback": False, "ai_error": None}
+
+
+async def _decide(week: int, week_views: dict, settings: dict) -> dict:
+    """Every seat's (order, record notes), {team_id: {role: ...}}.
+
+    The AI seats of all teams and the human seats decide at the same time.
+    """
+    decisions = {team["id"]: {} for team in state["teams"]}
+    human_seats = [(team, role) for team in state["teams"] for role in ROLES
+                   if team["controllers"][role] == HUMAN]
+    ai_teams = [team for team in state["teams"] if _ai_roles(team)]
+
+    async def ai_seats():
+        results = await asyncio.gather(*(_ai_decisions(team, week_views[team["id"]], settings)
+                                         for team in ai_teams))
+        for team, team_decisions in zip(ai_teams, results):
+            decisions[team["id"]].update(team_decisions)
+
+    async def humans():
+        for tid, team_decisions in (await _human_decisions(week, week_views, human_seats)).items():
+            decisions[tid].update(team_decisions)
+
+    # A TaskGroup cancels the other half if one half fails.
+    async with asyncio.TaskGroup() as group:
+        if ai_teams:
+            group.create_task(ai_seats())
+        if human_seats:
+            group.create_task(humans())
+    return decisions
+
+
+async def _finish_game():
     state["phase"] = "finished"
     save_state()
     summaries = get_teams_summary()
-    cumulative = get_cumulative_teams_summary()
     await broadcast({
         "type": "game_finished",
         "teams": summaries,
-        "cumulative_teams": cumulative,
-        "game_num": len(state.get("game_history", [])) + 1,
-        "bullwhip": {team["id"]: bullwhip(team_states[team["id"]]) for team in state["teams"]},
-        "prizes": compute_prizes(cumulative),
+        "standings": player_standings(),
+        "game_num": views.games_played(),
+        "prizes": compute_prizes(summaries, state["settings"]["individual_prizes"]),
     })
 
 
-async def play_team_week(team: dict, ts: dict, week: int, customer_demand: int,
-                         settings: dict, decide) -> None:
-    """One week for one team. `decide` returns ({role: order}, {role: record notes})."""
-    records = state["rounds_data"][team["id"]]
-    demands = stage_demands(customer_demand, records, settings)
-    incoming, shipped = start_week(ts, demands)
-    orders, notes = await decide(team, ts, week, demands, incoming)
-    week_records = place_orders(ts, week, demands, incoming, shipped, orders, notes, settings)
-    for role in ROLES:
-        records[role].append(week_records[role])
+# ── AI seats ─────────────────────────────────────────────────────────────────
 
-
-# ── AI mode ──────────────────────────────────────────────────────────────────
-
-async def _play_week_ai(team_states: dict, week: int, customer_demand: int, settings: dict):
-    await broadcast({
-        "type": "round_processing",
-        "round": week,
-        "total_rounds": settings["rounds"],
-    })
-
-    async def decide(team, ts, week, demands, incoming):
-        return await _ai_decisions(team, ts, week, demands, incoming, settings)
-
-    await asyncio.gather(*[
-        play_team_week(team, team_states[team["id"]], week, customer_demand, settings, decide)
-        for team in state["teams"]
-    ])
-
-
-async def _ai_decisions(team: dict, ts: dict, week: int, demands: dict, incoming: dict,
-                        settings: dict) -> tuple[dict, dict]:
-    """Ask the four agents of one team concurrently, all on the post-shipping state.
+async def _ai_decisions(team: dict, team_views: dict, settings: dict) -> dict:
+    """The AI seats of one team decide concurrently. {role: (order, record notes)}.
 
     A fatal API error pauses the game; after Resume only the failed seats are asked again.
     """
     sid = current_session_id.get()
-    shown_incoming = displayed_incoming(incoming, settings)
-    seats = {role: Seat(view=seat_view(ts, role, week, demands, shown_incoming, settings),
-                        history=state["rounds_data"][team["id"]][role],
+    records = state["rounds_data"][team["id"]]
+    seats = {role: Seat(view=team_views[role], history=records[role],
                         instructions=_instructions(team, role), settings=settings)
-             for role in ROLES}
+             for role in _ai_roles(team)}
     decisions = {}
-    pending = list(ROLES)
+    pending = list(seats)
     while pending:
         results = await asyncio.gather(
             *(agents.runtime().decide(seats[role], sid) for role in pending),
@@ -270,102 +325,62 @@ async def _ai_decisions(team: dict, ts: dict, week: int, demands: dict, incoming
         if fatal:
             await pause_until_resumed(fatal.pause_info())
         pending = failed
-    orders = {role: decision.order for role, decision in decisions.items()}
-    notes = {role: decision.record_fields() for role, decision in decisions.items()}
-    return orders, notes
+    return {role: (decision.order, decision.record_fields())
+            for role, decision in decisions.items()}
 
 
-# ── Human mode ───────────────────────────────────────────────────────────────
+# ── Human seats ──────────────────────────────────────────────────────────────
 
-async def _play_week_human(team_states: dict, week: int, customer_demand: int, settings: dict):
+def _order_request(team: dict, role: str, view: dict) -> dict:
+    """The order form of one human seat: its view and the order it placed last week."""
+    history = state["rounds_data"][team["id"]][role]
+    return {"player_id": team["role_map"][role], "team_id": team["id"],
+            "team_name": team["name"], "role": role, "view": view,
+            "last_order": history[-1]["order"] if history else None}
+
+
+async def _human_decisions(week: int, week_views: dict, seats: list) -> dict:
+    """Open the week for the human seats, wait for their orders, close it again.
+
+    After HUMAN_ORDER_TIMEOUT_SECONDS a missing order is the seat's incoming order.
+    """
     sid = current_session_id.get()
-    demands = {
-        team["id"]: stage_demands(customer_demand, state["rounds_data"][team["id"]], settings)
-        for team in state["teams"]
-    }
-
-    pending_human_orders[sid] = {}
-    event = asyncio.Event()
-    human_orders_ready[sid] = event
-
-    await broadcast({
-        "type": "order_request",
-        "round": week,
-        "total_rounds": settings["rounds"],
-        "requests": _order_requests(team_states, demands, settings),
-    })
-    await broadcast({
-        "type": "round_processing",
-        "round": week,
-        "total_rounds": settings["rounds"],
-        "waiting_for_orders": True,
-    })
-
+    requests = [_order_request(team, role, week_views[team["id"]][role]) for team, role in seats]
+    state["open_week"] = {"week": week, "requests": requests, "orders": {}}
+    event = human_orders_ready[sid] = asyncio.Event()
+    save_state()
+    await broadcast({"type": "order_request", "round": week,
+                     "total_rounds": state["settings"]["rounds"], "requests": requests})
     try:
         await asyncio.wait_for(event.wait(), timeout=HUMAN_ORDER_TIMEOUT_SECONDS)
     except asyncio.TimeoutError:
-        _fill_missing_orders(sid, demands)
+        log.info("Week %s closed after the timeout in session %s", week, sid)
+    finally:
+        human_orders_ready.pop(sid, None)
+    submitted = state["open_week"]["orders"]
+    state["open_week"] = None
 
-    collected = pending_human_orders.pop(sid, {})
-    human_orders_ready.pop(sid, None)
-
-    for team in state["teams"]:
-        submitted = collected.get(team["id"], {})
-
-        async def decide(team, ts, week, demands, incoming, submitted=submitted):
-            return _human_decisions(submitted, demands)
-
-        await play_team_week(team, team_states[team["id"]], week, customer_demand, settings, decide)
-
-
-def _order_requests(team_states: dict, demands: dict, settings: dict) -> list[dict]:
-    """What each human sees before this week's shipments are processed."""
-    requests = []
-    for team in state["teams"]:
-        ts = team_states[team["id"]]
-        for role in ROLES:
-            rs = ts[role]
-            incoming = rs["pipeline"][0] if rs["pipeline"] else 0
-            requests.append({
-                "player_id": team["role_map"][role],
-                "role": role,
-                "team_id": team["id"],
-                "team_name": team["name"],
-                "demand": demands[team["id"]][role],
-                "inventory": rs["inventory"] + incoming,
-                "backlog": rs["backlog"],
-                "pipeline": sum(rs["pipeline"][1:]),  # excludes the incoming shipment
-                "outstanding": rs["outstanding"],
-                "incoming_shipment": incoming,
-                "cumulative_cost": rs["cumulative_cost"],
-                "holding_cost": settings["holding_cost"],
-                "backlog_cost": settings["backlog_cost"],
-            })
-    return requests
-
-
-def _fill_missing_orders(sid: str, demands: dict) -> None:
-    """After the timeout, a missing order equals the demand that stage received."""
-    pending = pending_human_orders.setdefault(sid, {})
-    for team in state["teams"]:
-        team_orders = pending.setdefault(team["id"], {})
-        for role in ROLES:
-            team_orders.setdefault(role, demands[team["id"]][role])
-
-
-def _human_decisions(submitted: dict, demands: dict) -> tuple[dict, dict]:
-    orders = {role: submitted.get(role, demands[role]) for role in ROLES}
-    notes = {role: {"reasoning": f"[Human] Ordered {orders[role]} units", "controller": "human",
-                    "ai_fallback": False, "ai_error": None}
-             for role in ROLES}
-    return orders, notes
+    decisions: dict[str, dict] = {}
+    for team, role in seats:
+        order = submitted.get(team["id"], {}).get(role)
+        if order is None:
+            order = week_views[team["id"]][role]["incoming_order"]
+        decisions.setdefault(team["id"], {})[role] = (order, {
+            "reasoning": "", "controller": HUMAN, "ai_fallback": False, "ai_error": None})
+    return decisions
 
 
 def open_week() -> Optional[int]:
     """The week whose human orders are being collected, or None."""
-    if current_session_id.get() not in pending_human_orders:
-        return None
-    return state["current_round"]
+    week = state.get("open_week")
+    return week["week"] if week else None
+
+
+def awaits_order(team_id: str, role: str) -> bool:
+    """True if the open week has an order form for this seat."""
+    week = state.get("open_week")
+    return bool(week) and any(r["team_id"] == team_id and r["role"] == role
+                              for r in week["requests"])
 
 
 async def submit_human_order(team_id: str, role: str, order: int) -> dict:
@@ -373,10 +388,11 @@ async def submit_human_order(team_id: str, role: str, order: int) -> dict:
 
     A seat may change its order until the week closes; it is counted once.
     """
-    sid = current_session_id.get()
-    pending_human_orders[sid].setdefault(team_id, {})[role] = order
-    expected = len(state["teams"]) * len(ROLES)
-    received = sum(len(roles) for roles in pending_human_orders[sid].values())
+    week = state["open_week"]
+    week["orders"].setdefault(team_id, {})[role] = order
+    expected = len(week["requests"])
+    received = sum(len(roles) for roles in week["orders"].values())
+    save_state()
 
     await broadcast({
         "type": "order_submitted",
@@ -385,7 +401,7 @@ async def submit_human_order(team_id: str, role: str, order: int) -> dict:
     })
 
     if received >= expected:
-        event = human_orders_ready.get(sid)
+        event = human_orders_ready.get(current_session_id.get())
         if event:
             event.set()
 

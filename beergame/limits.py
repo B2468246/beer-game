@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from typing import Callable
 
 from .config import MAX_ORDER, env_int
-from .prompts import display_role
 
 # Longest player name and session name, in characters.
 MAX_NAME_CHARS = 40
@@ -71,19 +70,25 @@ Check = Callable[[str, object], object]
 LABELS = {
     "rounds": "Weeks per game",
     "total_games": "Games per session",
+    "play_mode": "Play mode",
+    "show_total_weeks": "Show the number of weeks",
+    "warm_up_weeks": "Warm-up weeks",
     "lead_time": "Shipping delay",
+    "initial_pipeline": "Starting flow",
     "initial_inventory": "Starting inventory",
-    "initial_pipeline": "Starting shipments in transit",
     "holding_cost": "Holding cost",
     "backlog_cost": "Backlog cost",
     "demand_type": "Demand pattern",
     "step_demand_before": "Demand before the step",
     "step_demand_after": "Demand after the step",
     "step_round": "Week of the demand step",
+    "demand_mean": "Mean demand",
     "demand_std": "Demand standard deviation",
-    "play_mode": "Play mode",
-    "show_total_weeks": "Show the number of weeks",
+    "demand_seed": "Random seed",
+    "individual_prizes": "Individual prizes",
 }
+
+DEMAND_TYPES = ("step", "normal")
 
 
 def _whole_number(lo: int, hi: int) -> Check:
@@ -125,18 +130,22 @@ def setting_checks(app_limits: AppLimits) -> dict[str, Check]:
     return {
         "rounds": _whole_number(1, app_limits.max_rounds),
         "total_games": _whole_number(1, app_limits.max_games_per_session),
+        "play_mode": _one_of(*PLAY_MODES),
+        "show_total_weeks": _flag,
+        "warm_up_weeks": _whole_number(0, app_limits.max_rounds),
         "lead_time": _whole_number(1, 4),
-        "initial_inventory": _whole_number(0, 100),
         "initial_pipeline": _whole_number(0, 50),
+        "initial_inventory": _whole_number(0, 100),
         "holding_cost": _number(0, 10),
         "backlog_cost": _number(0, 10),
-        "demand_type": _one_of("step", "step_variance"),
+        "demand_type": _one_of(*DEMAND_TYPES),
         "step_demand_before": _whole_number(0, 100),
         "step_demand_after": _whole_number(0, 100),
         "step_round": _whole_number(1, app_limits.max_rounds),
+        "demand_mean": _number(0, 100),
         "demand_std": _number(0, 20),
-        "play_mode": _one_of(*PLAY_MODES),
-        "show_total_weeks": _flag,
+        "demand_seed": _whole_number(0, 999_999),
+        "individual_prizes": _flag,
     }
 
 
@@ -191,7 +200,7 @@ def clean_instructions(value: object, roles: list[str]) -> dict[str, str]:
         text = text.strip()
         if len(text) > max_chars:
             raise InvalidInput(f"Instructions can have at most {max_chars} characters "
-                               f"({len(text)} for the {display_role(role)}).")
+                               f"({len(text)} for the {role}).")
         cleaned[role] = text
     return cleaned
 

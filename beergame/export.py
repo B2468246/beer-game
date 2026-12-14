@@ -6,11 +6,25 @@ import io
 from .config import ROLES
 from .store import state
 
-CSV_HEADER = ["Game", "Team", "Role", "Player", "Round", "Demand", "Order",
-              "Inventory", "Backlog", "Pipeline", "Outstanding",
-              "Incoming Shipment", "Shipped",
-              "Round Cost", "Cumulative Cost",
-              "Controller", "AI Fallback", "Reasoning", "Prompt"]
+# Column title and the weekly record field it shows. The numbers are the ones the seat
+# decided on (after this week's shipments), then the order and the week's cost.
+RECORD_COLUMNS = [
+    ("Week", "round"),
+    ("Incoming Order", "demand"),
+    ("Incoming Shipment", "incoming_shipment"),
+    ("Shipped", "shipped"),
+    ("On Hand", "inventory"),
+    ("Backlog", "backlog"),
+    ("In Transit", "pipeline"),
+    ("In Production", "in_production"),
+    ("On Order", "outstanding"),
+    ("Inventory Position", "inventory_position"),
+    ("Order", "order"),
+]
+
+CSV_HEADER = (["Game", "Team", "Role", "Player"] + [title for title, _ in RECORD_COLUMNS]
+              + ["Week Cost", "Cumulative Cost", "Controller", "AI Fallback", "Reasoning",
+                 "Prompt"])
 
 
 def results_csv() -> str:
@@ -29,22 +43,13 @@ def results_csv() -> str:
             player_name = state["players"].get(pid, {}).get("name", pid) if pid else ""
             prompt = instructions.get(team["id"], {}).get(role, "")
             for entry in rd.get(role, []):
-                writer.writerow([
-                    game_num, team["name"], role, player_name,
-                    entry.get("round", ""),
-                    entry.get("demand", ""),
-                    entry.get("order", ""),
-                    entry.get("inventory", ""),
-                    entry.get("backlog", ""),
-                    entry.get("pipeline", ""),
-                    entry.get("outstanding", ""),
-                    entry.get("incoming_shipment", ""),
-                    entry.get("shipped", ""),
-                    f"{entry.get('cost', 0):.2f}",
-                    f"{entry.get('cumulative_cost', 0):.2f}",
-                    entry.get("controller", ""),
-                    "yes" if entry.get("ai_fallback") else "no",
-                    entry.get("reasoning", ""),
-                    prompt,
-                ])
+                writer.writerow(
+                    [game_num, team["name"], role, player_name]
+                    + [entry.get(field, "") for _, field in RECORD_COLUMNS]
+                    + [f"{entry.get('cost', 0):.2f}",
+                       f"{entry.get('cumulative_cost', 0):.2f}",
+                       entry.get("controller", ""),
+                       "yes" if entry.get("ai_fallback") else "no",
+                       entry.get("reasoning", ""),
+                       prompt])
     return output.getvalue()

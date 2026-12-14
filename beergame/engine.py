@@ -2,27 +2,31 @@
 
 These functions only touch the team state and settings they are given. A week:
   1. every stage receives the shipment due this week;
-  2. the factory's finished production enters its shipping pipeline;
-  3. every stage ships to its downstream customer (new demand plus backlog);
-  4. every stage decides on an order (human or AI, outside this module), all on
+  2. every stage ships to its downstream customer (new demand plus backlog);
+  3. every seat decides on an order (human or AI, outside this module), all on
      the same post-shipping view (seat_view);
-  5. orders are placed and the week's costs are booked.
+  4. orders are placed and the week's costs are booked (place_orders);
+  5. the factory's batch produced this week (last week's order) enters shipping.
+
+An order placed in week t arrives in week t + lead_time + 1 at every stage: one week
+until the supplier ships it (for the factory: one week of production), then lead_time
+weeks in transit. Step 5 comes after the decision so that the factory sees the batch
+it is producing as "in production"; the state at the start of every week, and so every
+shipment and cost, is the same as if the batch entered shipping before step 2.
 """
 
 import random
 
-from .config import ROLES
-
-FACTORY = "Manufacturer"
+from .config import FACTORY, FACTORY_PRODUCTION_WEEKS, RETAILER, ROLES
 
 
 def generate_demand_sequence(settings: dict) -> list[int]:
+    """Customer demand for every week of a game."""
     n = settings["rounds"]
-
-    if settings["demand_type"] == "step_variance":
-        mean = settings["step_demand_before"]
-        std = settings.get("demand_std", 2)
-        return [max(0, round(mean + random.gauss(0, std))) for _ in range(n)]
+    if settings["demand_type"] == "normal":
+        rng = random.Random(settings["demand_seed"])
+        mean, std = settings["demand_mean"], settings["demand_std"]
+        return [max(0, round(rng.gauss(mean, std))) for _ in range(n)]
 
     before = settings["step_demand_before"]
     after = settings["step_demand_after"]
@@ -31,39 +35,35 @@ def generate_demand_sequence(settings: dict) -> list[int]:
 
 
 def new_team_state(settings: dict) -> dict:
-    """Start-of-game state for the four stages of one team."""
-    lead_time = settings["lead_time"]
-    init_inv = settings["initial_inventory"]
-    init_pipe = settings["initial_pipeline"]
+    """Start-of-game state for the four stages of one team, in equilibrium.
 
+    Every shipping slot and the factory's production slot hold `initial_pipeline`
+    units, and every stage below the factory has an order of that size with its
+    supplier (the initial order slip), which the supplier ships in week 1.
+    """
+    flow = settings["initial_pipeline"]
     team_state = {}
     for role in ROLES:
         team_state[role] = {
-            "inventory": init_inv,
+            "inventory": settings["initial_inventory"],
             "backlog": 0,
-            "pipeline": [init_pipe] * lead_time,  # pipeline[0] arrives next week
-            "outstanding": 0,            # units ordered from upstream but not yet shipped
+            "pipeline": [flow] * settings["lead_time"],  # pipeline[0] arrives next week
+            # Ordered from the supplier but not yet shipped: the supplier's backlog
+            # for this stage plus the order still in the mail.
+            "outstanding": 0 if role == FACTORY else flow,
             "cumulative_cost": 0.0,
-            "orders_placed": [],         # for the bullwhip ratio
-            "demands_received": [],
-            "pending_from_downstream": 0,
         }
-
-    # The factory's orders first wait in a production queue and join the shipping
-    # pipeline factory_production_delay weeks later (finish_production), so its goods
-    # take lead_time + delay weeks in total. The queue is emptied into the pipeline
-    # before each decision, so the shown inventory position counts production once.
-    prod_delay = settings.get("factory_production_delay", 1)
-    if prod_delay:
-        team_state[FACTORY]["production_queue"] = [init_pipe] * prod_delay
+    # The factory's orders wait here before they join its shipping pipeline.
+    team_state[FACTORY]["production_queue"] = [flow] * FACTORY_PRODUCTION_WEEKS
     return team_state
 
 
 def stage_demands(customer_demand: int, records: dict, settings: dict) -> dict:
-    """Demand per stage this week.
+    """The order every stage receives this week.
 
     The Retailer gets the customer demand; every other stage gets the order its
-    downstream stage placed last week (`records` holds the team's weekly records).
+    downstream stage placed last week (`records` holds the team's weekly records),
+    in week 1 the initial order slip.
     """
     demands = {}
     for i, role in enumerate(ROLES):
@@ -74,7 +74,7 @@ def stage_demands(customer_demand: int, records: dict, settings: dict) -> dict:
         if downstream_records:
             demands[role] = downstream_records[-1]["order"]
         else:
-            demands[role] = settings.get("step_demand_before", 4)
+            demands[role] = settings["initial_pipeline"]
     return demands
 
 
@@ -90,21 +90,17 @@ def receive_shipments(ts: dict) -> dict:
 
 
 def finish_production(ts: dict) -> None:
-    """Step 2: the factory's oldest production batch enters its shipping pipeline."""
+    """Step 5: the factory's oldest production batch enters its shipping pipeline."""
     factory = ts[FACTORY]
-    if factory.get("production_queue"):
-        factory["pipeline"].append(factory["production_queue"].pop(0))
+    factory["pipeline"].append(factory["production_queue"].pop(0))
 
 
 def ship_downstream(ts: dict, demands: dict) -> dict:
-    """Step 3: every stage ships new demand plus backlog, as far as stock allows."""
+    """Step 2: every stage ships new demand plus backlog, as far as stock allows."""
     shipped = {}
     for i, role in enumerate(ROLES):
         rs = ts[role]
-        demand = demands[role]
-        rs["demands_received"].append(demand)
-
-        total_demand = demand + rs["backlog"]
+        total_demand = demands[role] + rs["backlog"]
         sent = min(rs["inventory"], total_demand)
         rs["inventory"] -= sent
         rs["backlog"] = total_demand - sent
@@ -114,46 +110,37 @@ def ship_downstream(ts: dict, demands: dict) -> dict:
         if i > 0:
             customer = ts[ROLES[i - 1]]
             customer["pipeline"].append(sent)
-            customer["outstanding"] = max(0, customer["outstanding"] - sent)
+            customer["outstanding"] -= sent
     return shipped
 
 
 def start_week(ts: dict, demands: dict) -> tuple[dict, dict]:
-    """Steps 1 to 3. Returns (incoming, shipped) per role."""
+    """Steps 1 and 2. Returns (incoming, shipped) per role."""
     incoming = receive_shipments(ts)
-    finish_production(ts)
     shipped = ship_downstream(ts, demands)
     return incoming, shipped
-
-
-def displayed_incoming(incoming: dict, settings: dict) -> dict:
-    """Incoming shipments as shown and recorded (see factory_incoming_placeholder)."""
-    shown = dict(incoming)
-    placeholder = settings.get("factory_incoming_placeholder")
-    if placeholder is not None:
-        shown[FACTORY] = placeholder
-    return shown
 
 
 def week_cost(rs: dict, settings: dict) -> float:
     return settings["holding_cost"] * rs["inventory"] + settings["backlog_cost"] * rs["backlog"]
 
 
-def seat_view(ts: dict, role: str, week: int, demands: dict, shown_incoming: dict,
+def seat_view(ts: dict, role: str, week: int, demands: dict, incoming: dict,
               settings: dict) -> dict:
-    """What the player of `role` sees when deciding this week's order (after step 3).
+    """What the seat of `role` sees when it decides this week's order (after step 2).
 
-    `demands` is this week's incoming order per role (customer demand for the
-    Retailer) and `shown_incoming` the shipment received per role.
+    Humans and AI agents get exactly these numbers. `demands` is this week's incoming
+    order per role (customer demand for the Retailer) and `incoming` the shipment
+    received per role.
     """
     rs = ts[role]
     in_transit = sum(rs["pipeline"])
-    in_production = sum(rs.get("production_queue", []))
+    in_production = sum(rs.get("production_queue", []))  # the factory only
     return {
         "week": week,
         "role": role,
         "incoming_order": demands[role],
-        "incoming_shipment": shown_incoming[role],
+        "incoming_shipment": incoming[role],
         "on_hand": rs["inventory"],
         "backlog": rs["backlog"],
         "in_transit": in_transit,
@@ -166,65 +153,63 @@ def seat_view(ts: dict, role: str, week: int, demands: dict, shown_incoming: dic
     }
 
 
-def place_orders(ts: dict, week: int, demands: dict, incoming: dict, shipped: dict,
-                 orders: dict, notes: dict, settings: dict) -> dict:
-    """Step 5: place every stage's order, book costs, return the week's records.
+def place_orders(ts: dict, week: int, views: dict, shipped: dict, orders: dict,
+                 notes: dict, settings: dict) -> dict:
+    """Steps 4 and 5: place every stage's order, book costs, return the week's records.
 
-    `notes[role]` holds extra fields for the record, such as the reasoning and
-    who decided the order.
+    A record holds the numbers the seat decided on (`views`, see seat_view) and the
+    order. `notes[role]` holds who decided and why (controller, reasoning, ...).
     """
-    shown_incoming = displayed_incoming(incoming, settings)
     records = {}
     for role in ROLES:
         rs = ts[role]
+        view = views[role]
         order = orders[role]
-        rs["orders_placed"].append(order)
-
         if role == FACTORY:
-            queue = rs.get("production_queue")
-            if queue is not None:
-                queue.append(order)          # starts production now
-            else:
-                rs["pipeline"].append(order)  # no production delay configured
+            rs["production_queue"].append(order)   # produced during next week
         else:
-            rs["outstanding"] += order       # the upstream stage fills it from next week
+            rs["outstanding"] += order              # the supplier fills it from next week
 
         cost = week_cost(rs, settings)
         rs["cumulative_cost"] += cost
 
         records[role] = {
             "round": week,
-            "demand": demands[role],
-            "inventory": rs["inventory"],
-            "backlog": rs["backlog"],
-            "pipeline": sum(rs["pipeline"]),
-            "pipeline_detail": list(rs["pipeline"]),
+            "demand": view["incoming_order"],
+            "incoming_shipment": view["incoming_shipment"],
             "shipped": shipped[role],
-            "outstanding": rs["outstanding"],
+            "inventory": view["on_hand"],
+            "backlog": view["backlog"],
+            "pipeline": view["in_transit"],
+            "pipeline_detail": list(rs["pipeline"]),
+            "in_production": view["in_production"],
+            "outstanding": view["on_order"],
+            "inventory_position": view["inventory_position"],
             "order": order,
             "cost": cost,
             "cumulative_cost": rs["cumulative_cost"],
-            "incoming_shipment": shown_incoming[role],
             **notes[role],
         }
+    finish_production(ts)
     return records
 
 
-def bullwhip(ts: dict) -> dict:
-    """Per role: variance of orders placed / variance of demand received."""
+def bullwhip(records: dict) -> dict:
+    """Per stage: variance of its orders / variance of customer demand over the game.
+
+    None when the ratio is undefined (fewer than two weeks, or constant demand).
+    """
+    customer_variance = _variance([r["demand"] for r in records[RETAILER]])
     ratios = {}
     for role in ROLES:
-        orders = ts[role]["orders_placed"]
-        demands = ts[role]["demands_received"]
-        if len(demands) > 1 and len(orders) > 1:
-            var_orders = _variance(orders)
-            var_demands = _variance(demands)
-            ratios[role] = round(var_orders / var_demands, 2) if var_demands > 0 else 0.0
-        else:
-            ratios[role] = 0.0
+        orders = [r["order"] for r in records[role]]
+        defined = len(orders) > 1 and customer_variance > 0
+        ratios[role] = round(_variance(orders) / customer_variance, 2) if defined else None
     return ratios
 
 
 def _variance(values: list) -> float:
+    if not values:
+        return 0.0
     mean = sum(values) / len(values)
     return sum((v - mean) ** 2 for v in values) / len(values)

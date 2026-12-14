@@ -3,9 +3,10 @@
 A student gets their own team only. While a game runs, their teammates' seats show
 only the shipments on their way to them (the trucks on the board), with no demand,
 stock, orders or costs, so only the Retailer learns customer demand. When the game is
-over, the student sees the whole own team and every team's cost, but no other team's
-weekly rows. Broadcasts are filtered the same way (`message_for`); message types not
-listed in STUDENT_MESSAGES go to the instructor only.
+over, the student sees the whole own team, every team's cost and the standings by
+player, but no other team's weekly rows. Students are told the number of weeks only if
+the setting show_total_weeks is on. Broadcasts are filtered the same way
+(`message_for`); message types not listed in STUDENT_MESSAGES go to the instructor only.
 
 All functions read the currently bound session through `state`.
 """
@@ -14,8 +15,7 @@ from typing import Callable, Optional
 
 from . import access, agents
 from .access import Viewer
-from .results import (compute_prizes, get_cumulative_teams_summary, get_teams_summary,
-                      teams_overview)
+from .results import compute_prizes, get_teams_summary, player_standings, teams_overview
 from .store import state
 
 
@@ -61,6 +61,30 @@ def _revealed() -> bool:
     return state["phase"] == "finished"
 
 
+def _horizon_shown() -> bool:
+    return bool(state["settings"].get("show_total_weeks"))
+
+
+# The settings a student's screens need. The number of weeks only if it is shown.
+STUDENT_SETTINGS = ("play_mode", "total_games", "show_total_weeks", "warm_up_weeks",
+                    "initial_pipeline", "lead_time", "holding_cost", "backlog_cost")
+
+
+def student_settings() -> dict:
+    settings = state["settings"]
+    visible = {key: settings[key] for key in STUDENT_SETTINGS}
+    if _horizon_shown():
+        visible["rounds"] = settings["rounds"]
+    return visible
+
+
+def prizes() -> Optional[dict]:
+    """The prizes of the finished game, or None while it runs."""
+    if not _revealed():
+        return None
+    return compute_prizes(get_teams_summary(), state["settings"]["individual_prizes"])
+
+
 def _team_with(teams: list[dict], player_id: str) -> Optional[dict]:
     """The team (from state["teams"] or a summary list) whose members include the player."""
     return next((t for t in teams if player_id in t["members"]), None)
@@ -81,21 +105,21 @@ def own_records(records: dict, player_id: str, reveal: bool) -> dict:
 
 
 def _own_team_summary(team: dict, player_id: str, reveal: bool) -> dict:
+    """During play: the own seats without the bullwhip ratio (it would reveal the
+    variance of customer demand) and the teammates' trucks only."""
     if reveal:
         return team
     roles = state["players"][player_id]["roles"]
     return {"id": team["id"], "name": team["name"], "members": team["members"],
-            "roles": [r if r["role"] in roles else
+            "roles": [{k: v for k, v in r.items() if k != "bullwhip"} if r["role"] in roles else
                       {"role": r["role"], "player_name": r["player_name"],
                        "rounds": [_public_row(row) for row in r.get("rounds", [])]}
                       for r in team["roles"]]}
 
 
 def _other_team_summary(team: dict) -> dict:
-    return {"id": team["id"], "name": team["name"],
-            "total_cost": team["total_cost"], "scored_cost": team["scored_cost"],
-            "roles": [{"role": r["role"], "player_name": r["player_name"],
-                       "cost": r["cost"], "scored_cost": r["scored_cost"]}
+    return {"id": team["id"], "name": team["name"], "total_cost": team["total_cost"],
+            "roles": [{"role": r["role"], "player_name": r["player_name"], "cost": r["cost"]}
                       for r in team["roles"]]}
 
 
@@ -108,6 +132,16 @@ def student_summaries(summaries: list[dict], player_id: str, reveal: bool) -> li
         elif reveal:
             visible.append(_other_team_summary(team))
     return visible
+
+
+def open_orders(player_id: str) -> list[dict]:
+    """The player's order forms for the open week, with the order already submitted."""
+    week = state.get("open_week")
+    if not week:
+        return []
+    orders = week["orders"]
+    return [{**r, "submitted": orders.get(r["team_id"], {}).get(r["role"])}
+            for r in week["requests"] if r["player_id"] == player_id]
 
 
 def _student_history_entry(entry: dict, player_id: str) -> dict:
@@ -123,29 +157,28 @@ def _student_history_entry(entry: dict, player_id: str) -> dict:
 
 def state_for(viewer: Viewer) -> dict:
     summaries = get_teams_summary() if state["rounds_data"] else []
-    cumulative = get_cumulative_teams_summary() if state["rounds_data"] else []
-    finished = state["phase"] == "finished"
     common = {
         "phase": state["phase"],
         "session_id": state["session_id"],
-        "settings": state["settings"],
         "current_round": state["current_round"],
-        "total_rounds": state["settings"]["rounds"],
         "game_num": games_played(),
         "paused": bool(state.get("pause")),
         "progress": progress_counts(),
+        "prizes": prizes(),
     }
     if viewer.is_instructor:
         return {
             **common,
             "name": state["name"],
+            "settings": state["settings"],
+            "total_rounds": state["settings"]["rounds"],
             "players": {pid: player_info(p) for pid, p in state["players"].items()},
             "teams": teams_overview(),
             "rounds_data": state["rounds_data"],
             "game_history": state.get("game_history", []),
             "teams_summary": summaries,
-            "cumulative_teams": cumulative,
-            "prizes": compute_prizes(cumulative) if finished else None,
+            "standings": player_standings(),
+            "open_week": state.get("open_week"),
             "pause": state.get("pause"),
             "game_meta": state.get("game_meta"),
             "game_error": state.get("game_error"),
@@ -161,13 +194,15 @@ def state_for(viewer: Viewer) -> dict:
         rounds_data = {own["id"]: own_records(state["rounds_data"][own["id"]], pid, reveal)}
     return {
         **common,
+        "settings": student_settings(),
+        "total_rounds": state["settings"]["rounds"] if _horizon_shown() else None,
         "players": {pid: player_info(state["players"][pid])},
         "teams": _own_overview(teams_overview(), pid),
         "rounds_data": rounds_data,
         "game_history": [_student_history_entry(e, pid) for e in state.get("game_history", [])],
         "teams_summary": student_summaries(summaries, pid, reveal),
-        "cumulative_teams": student_summaries(cumulative, pid, reveal),
-        "prizes": compute_prizes(cumulative) if finished else None,
+        "standings": player_standings() if reveal else [],
+        "open_orders": open_orders(pid),
     }
 
 
@@ -198,12 +233,8 @@ def _round_complete(msg: dict, pid: str) -> dict:
 
 
 def _game_finished(msg: dict, pid: str) -> dict:
-    own = _team_with(msg["teams"], pid)
-    bullwhip = msg.get("bullwhip") or {}
     return {"type": msg["type"], "game_num": msg["game_num"], "prizes": msg["prizes"],
-            "teams": student_summaries(msg["teams"], pid, True),
-            "cumulative_teams": student_summaries(msg["cumulative_teams"], pid, True),
-            "bullwhip": {own["id"]: bullwhip[own["id"]]} if own and own["id"] in bullwhip else {}}
+            "teams": student_summaries(msg["teams"], pid, True), "standings": msg["standings"]}
 
 
 def _unchanged(msg: dict, pid: str) -> dict:
@@ -237,4 +268,9 @@ def message_for(msg: dict, viewer: Viewer) -> Optional[dict]:
     if viewer.player_id not in state["players"]:
         return None
     build = STUDENT_MESSAGES.get(msg["type"])
-    return build(msg, viewer.player_id) if build else None
+    if not build:
+        return None
+    built = build(msg, viewer.player_id)
+    if "total_rounds" in built and not _horizon_shown():
+        built = {k: v for k, v in built.items() if k != "total_rounds"}
+    return built

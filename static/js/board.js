@@ -31,7 +31,7 @@ const BUILDING_POS = {
     Retailer:     { x: 380,  y: 280 },
     Wholesaler:   { x: 1420, y: 280 },
     Distributor:  { x: 380,  y: 780 },
-    Manufacturer: { x: 1420, y: 780 },
+    Factory:      { x: 1420, y: 780 },
     Customer:     { x: 170,  y: 420 },
 };
 
@@ -41,14 +41,14 @@ const CARD_POS_SOLO = {
     Retailer:     { x: 520,  y: 80,  w: 210, h: 200 },
     Wholesaler:   { x: 1080, y: 80,  w: 210, h: 200 },
     Distributor:  { x: 520,  y: 500, w: 210, h: 200 },
-    Manufacturer: { x: 1080, y: 500, w: 210, h: 200 },
+    Factory:      { x: 1080, y: 500, w: 210, h: 200 },
 };
 // SINGLE role layout: one card prominently placed near the player's building
 const CARD_POS_SINGLE = {
     Retailer:     { x: 500,  y: 100, w: 240, h: 230 },
     Wholesaler:   { x: 1080, y: 100, w: 240, h: 230 },
     Distributor:  { x: 500,  y: 500, w: 240, h: 230 },
-    Manufacturer: { x: 1080, y: 500, w: 240, h: 230 },
+    Factory:      { x: 1080, y: 500, w: 240, h: 230 },
 };
 
 // Road segment mapping:
@@ -92,7 +92,7 @@ let _cachedTruckData = null;
 
 function _renderTrucksAtProgress(progress) {
     if (!_cachedTruckData) return;
-    const { segments, customerShipped, role } = _cachedTruckData;
+    const { segments, customerShipped } = _cachedTruckData;
 
     const trucksG = document.getElementById('trucks');
     const labelsG = document.getElementById('truck-labels');
@@ -208,164 +208,126 @@ function _renderTrucksAtProgress(progress) {
     }
 }
 
-// Main render function — updates the static Z3f SVG with live game data
-function renderGameBoard(roleData, round, totalRounds, teamsSummary) {
+// The figures on a stage's info card: the same labels as the order form and history.
+const CARD_FIELDS = ['on_hand', 'backlog', 'in_transit', 'on_order', 'in_production', 'incoming_order', 'cost_so_far'];
+
+// The last data the board was drawn with, so an opening order form can redraw the cards.
+let _boardArgs = null;
+
+// Draw the board for the latest completed week and animate the trucks.
+function renderGameBoard(roleData, round, teamsSummary) {
+    _boardArgs = { roleData, round, teamsSummary };
+    refreshBoard();
+    animateBoardTrucks(roleData);
+    showReasoningBubble(roleData, round);
+}
+
+// Station labels, the player's info cards and the week badge. While an order form is
+// open, the cards show that week's figures (the same numbers as the form).
+function refreshBoard() {
+    if (!_boardArgs) return;
+    const { roleData, round, teamsSummary } = _boardArgs;
     const role = APP.activeRole;
-    const svg = document.getElementById('gameSvg');
-    if (!svg) return;
+    if (!document.getElementById('gameSvg')) return;
 
     const myTeam = teamsSummary ? teamsSummary.find(t => t.id === APP.teamId) : null;
     const playerNames = {};
     if (myTeam) for (const r of myTeam.roles) playerNames[r.role] = r.player_name;
 
-    const stages = ['Manufacturer', 'Distributor', 'Wholesaler', 'Retailer'];
-    const stageData = {};
-    for (const s of stages) {
-        const rds = roleData[s] || [];
-        stageData[s] = { last: rds[rds.length - 1] || null };
-    }
-
-    // ── Update building opacity and station labels ──
-    stages.forEach(s => {
+    ROLES.forEach(s => {
         const buildingG = document.getElementById(`building-${s}`);
-        if (buildingG) {
-            const isMe = s === role;
-            buildingG.setAttribute('opacity', isMe ? '1' : '0.45');
-        }
-        // Update station label with player name
+        if (buildingG) buildingG.setAttribute('opacity', s === role ? '1' : '0.45');
         const labelEl = document.getElementById(`label-${s}`);
         if (labelEl) {
-            const displayName = s === 'Manufacturer' ? 'Factory' : s;
-            const pName = playerNames[s] || '';
-            labelEl.textContent = pName ? `${displayName} ` : displayName;
-            if (pName) {
+            labelEl.textContent = s;
+            if (playerNames[s]) {
                 const tspan = document.createElementNS(SVG_NS, 'tspan');
                 tspan.setAttribute('class', 'player');
-                tspan.textContent = `\u00B7 ${pName}`;
+                tspan.textContent = ` · ${playerNames[s]}`;
                 labelEl.appendChild(tspan);
             }
         }
     });
-
-    // Customer building opacity
     const custG = document.getElementById('building-Customer');
-    if (custG) {
-        custG.setAttribute('opacity', role === 'Retailer' ? '1' : '0.45');
-    }
+    if (custG) custG.setAttribute('opacity', role === 'Retailer' ? '1' : '0.45');
 
-    // ── Update info cards (only show for player's own roles) ──
     const cardsG = document.getElementById('info-cards');
     if (cardsG) {
         cardsG.textContent = '';
-        // Determine which roles this player controls
         const myRoles = APP.roles || [];
-        const isSolo = myRoles.length === 4; // player controls all 4 roles
-
-        // Pick the right card layout
-        const cardLayout = isSolo ? CARD_POS_SOLO : CARD_POS_SINGLE;
-
-        stages.forEach(s => {
+        const cardLayout = myRoles.length === 4 ? CARD_POS_SOLO : CARD_POS_SINGLE;
+        myRoles.forEach(s => {
             const cp = cardLayout[s];
-            if (!cp) return;
-            const isMe = s === role;
-
-            // Only show info card for player's own roles
-            // If solo (all 4 agents), show all; otherwise only the active role
-            if (!isSolo && !myRoles.includes(s)) return;
-
-            const d = stageData[s].last;
-
-            const fo = document.createElementNS(SVG_NS, 'foreignObject');
-            fo.setAttribute('x', cp.x);
-            fo.setAttribute('y', cp.y);
-            fo.setAttribute('width', cp.w);
-            fo.setAttribute('height', cp.h);
-            // If solo, dim non-active cards slightly
-            fo.setAttribute('opacity', (!isSolo || isMe) ? '1' : '0.7');
-
-            const div = document.createElementNS(XHTML_NS, 'div');
-            div.setAttribute('xmlns', XHTML_NS);
-            div.className = 'info-card';
-
-            const displayRole = s === 'Manufacturer' ? 'Factory' : s;
-            const roleClass = s === 'Manufacturer' ? 'Manufacturer' : s;
-            const stock = d ? d.inventory : 12;
-            const backlog = d ? d.backlog : 0;
-            const pipeline = d ? d.pipeline : 0;
-            const demand = d ? d.demand : '-';
-            const shipped = d ? (d.shipped != null ? d.shipped : d.outgoing || '-') : '-';
-            const cost = d ? d.cumulative_cost.toFixed(2) : '0.00';
-            const order = d ? d.order : '-';
-
-            // For Retailer show Demand, for others show Outgoing/Shipped
-            const demandLabel = s === 'Retailer' ? 'Demand' : 'Outgoing';
-            const demandVal = s === 'Retailer' ? demand : shipped;
-
-            div.innerHTML = `
-                <div class="role ${roleClass}">${displayRole}</div>
-                <div class="row"><span class="label">Stock</span><span class="val">${stock}</span></div>
-                <div class="row bl"><span class="label">Backlog</span><span class="val" data-warn="${backlog > 0 ? 1 : 0}">${backlog}</span></div>
-                <div class="row"><span class="label">Pipeline</span><span class="val">${s === 'Manufacturer' ? '\u2014' : pipeline}</span></div>
-                <div class="divider"></div>
-                <div class="row"><span class="label">${demandLabel}</span><span class="val">${demandVal}</span></div>
-                <div class="row cost"><span class="label">Cost</span><span class="val">${cost}</span></div>
-                <div class="row"><span class="label">Order</span><span class="val" style="font-weight:800;color:#E67E22">${order}</span></div>
-            `;
-            fo.appendChild(div);
-            cardsG.appendChild(fo);
+            const rows = roleData[s] || [];
+            const last = rows[rows.length - 1];
+            const view = APP.openViews[s] || (last && 'inventory' in last ? recordView(last) : null);
+            if (!cp || !view) return;
+            cardsG.appendChild(infoCard(s, view, APP.openViews[s] ? null : last.order, cp, s === role));
         });
     }
 
-    // ── Week badge inside SVG ──
+    const openWeek = Object.keys(APP.openViews).length ? APP.openWeek : null;
     const weekG = document.getElementById('week-badge-g');
     if (weekG) {
         weekG.innerHTML = `
-            <rect x="30" y="20" width="180" height="44" rx="14" fill="rgba(255,255,255,0.92)"
+            <rect x="30" y="20" width="220" height="44" rx="14" fill="rgba(255,255,255,0.92)"
                   stroke="#C9B889" stroke-width="1.5" filter="url(#softShadow)"/>
-            <text x="120" y="48" text-anchor="middle" font-size="15" font-weight="700" fill="#1C2633"
-                  font-family="-apple-system,BlinkMacSystemFont,sans-serif">
-                Week <tspan font-size="22" font-weight="800" fill="#C8651A">${round}</tspan> / ${totalRounds}
-            </text>
-        `;
+            <text x="140" y="48" text-anchor="middle" font-size="18" font-weight="700" fill="#1C2633"
+                  font-family="-apple-system,BlinkMacSystemFont,sans-serif"></text>`;
+        weekG.querySelector('text').textContent = weekLabel(openWeek || round, APP.totalRounds);
     }
+}
 
-    // ── Prepare truck data and animate ──
-    const truckSegments = SEG_ROLE_MAP.map(seg => {
-        const d = stageData[seg.role] ? stageData[seg.role].last : null;
-        return {
-            pathId: seg.pathId,
-            pipelineDetail: d && d.pipeline_detail ? d.pipeline_detail : [],
-        };
-    });
+function infoCard(role, view, order, pos, active) {
+    const fo = document.createElementNS(SVG_NS, 'foreignObject');
+    fo.setAttribute('x', pos.x);
+    fo.setAttribute('y', pos.y);
+    fo.setAttribute('width', pos.w);
+    fo.setAttribute('height', pos.h);
+    fo.setAttribute('opacity', active ? '1' : '0.7');
+    const div = document.createElementNS(XHTML_NS, 'div');
+    div.setAttribute('xmlns', XHTML_NS);
+    div.className = 'info-card';
+    const rows = seatFields(role).filter(([key]) => CARD_FIELDS.includes(key)).map(([key, label]) => {
+        const warn = key === 'backlog' && view.backlog > 0 ? 1 : 0;
+        return `<div class="row${key === 'cost_so_far' ? ' cost' : ''}${key === 'backlog' ? ' bl' : ''}"><span class="label">${label}</span><span class="val" data-warn="${warn}">${seatValue(key, view)}</span></div>`;
+    }).join('');
+    div.innerHTML = `<div class="role ${role}">${role}</div>${rows}<div class="divider"></div>
+        <div class="row"><span class="label">Order</span><span class="val order-val">${order == null ? '\u2014' : order}</span></div>`;
+    fo.appendChild(div);
+    return fo;
+}
 
-    // Customer exit truck: Retailer's shipped amount
-    const retailerLast = stageData.Retailer ? stageData.Retailer.last : null;
-    const customerShipped = retailerLast ? (retailerLast.shipped != null ? retailerLast.shipped : null) : null;
-
+// Trucks on the roads, from the latest weekly records. A teammate's row carries only
+// its shipments in transit; the customer truck appears only for the Retailer, who is
+// the only player who may see what customers receive.
+function animateBoardTrucks(roleData) {
+    const last = role => { const rows = roleData[role] || []; return rows[rows.length - 1] || null; };
     _cachedTruckData = {
-        segments: truckSegments,
-        customerShipped: customerShipped,
-        role: role,
+        segments: SEG_ROLE_MAP.map(seg => {
+            const d = last(seg.role);
+            return { pathId: seg.pathId, pipelineDetail: d && d.pipeline_detail ? d.pipeline_detail : [] };
+        }),
+        customerShipped: last('Retailer') && last('Retailer').shipped != null ? last('Retailer').shipped : null,
     };
-
-    // Animate trucks from 0 to 1
     animateTrucksIn();
+}
 
-    // ── Speech bubble for AI reasoning ──
-    if (round > 0 && stageData[role] && stageData[role].last && stageData[role].last.reasoning) {
-        const reasoning = stageData[role].last.reasoning;
-        const short = reasoning.length > 120 ? reasoning.substring(0, 120) + '...' : reasoning;
-        const bubble = document.createElement('div');
-        bubble.className = 'speech-bubble';
-        const bp = BUILDING_POS[role];
-        if (bp) {
-            const boardEl = document.getElementById('gameBoard');
-            bubble.style.left = (bp.x / 1800 * 100) + '%';
-            bubble.style.bottom = (100 - bp.y / 1000 * 100 + 5) + '%';
-            bubble.textContent = short;
-            boardEl.querySelectorAll('.speech-bubble').forEach(b => b.remove());
-            boardEl.appendChild(bubble);
-            setTimeout(() => bubble.remove(), 4000);
-        }
-    }
+// AI mode: the agent's reasoning of the week in a short bubble over its building.
+function showReasoningBubble(roleData, round) {
+    const role = APP.activeRole;
+    const rows = roleData[role] || [];
+    const last = rows[rows.length - 1];
+    if (!round || !last || last.controller !== 'ai' || !last.reasoning) return;
+    const bp = BUILDING_POS[role];
+    const boardEl = document.getElementById('gameBoard');
+    if (!bp || !boardEl) return;
+    const bubble = document.createElement('div');
+    bubble.className = 'speech-bubble';
+    bubble.style.left = (bp.x / 1800 * 100) + '%';
+    bubble.style.bottom = (100 - bp.y / 1000 * 100 + 5) + '%';
+    bubble.textContent = last.reasoning.length > 120 ? last.reasoning.substring(0, 120) + '...' : last.reasoning;
+    boardEl.querySelectorAll('.speech-bubble').forEach(b => b.remove());
+    boardEl.appendChild(bubble);
+    setTimeout(() => bubble.remove(), 4000);
 }

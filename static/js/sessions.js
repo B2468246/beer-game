@@ -50,7 +50,7 @@ async function refreshSessionsList() {
                     <span class="phase-pill ${phaseClass}">${phaseLabel}</span>
                     <span>${s.player_count} player${s.player_count !== 1 ? 's' : ''}</span>
                     <span>${s.team_count} team${s.team_count !== 1 ? 's' : ''}</span>
-                    <span>Round ${s.current_round}/${s.total_rounds}</span>
+                    <span>${weekLabel(s.current_round, s.total_rounds)}</span>
                     <span class="text-muted">${updated}</span>
                 </div>
             </div>
@@ -93,11 +93,13 @@ async function openSession(sid) {
         else s = await fetchState();
     }
     APP.ai = s.ai;
+    APP.playMode = s.settings.play_mode;
+    APP.totalRounds = s.total_rounds;
     renderAiUsage(s.ai_usage);
     connectWS();
     if (s.phase === 'finished') {
-        renderSessionOverview(s);
-        showScreen('screen-prof-overview');
+        renderProfResults({ teams: s.teams_summary, standings: s.standings, prizes: s.prizes,
+                            game_num: s.game_num });
     } else if (s.phase === 'lobby') {
         initLobbyFromState(s);
         initLobby();
@@ -109,13 +111,6 @@ async function openSession(sid) {
         initPlayingFromState(s);
         showScreen('screen-prof-playing');
     }
-}
-
-function backToSessionsList() {
-    APP.sessionId = null;
-    try { if (APP.ws) APP.ws.close(); } catch (e) {}
-    APP.ws = null;
-    showSessionsScreen();
 }
 
 // ── Right-click context menu ───────────────────────────
@@ -162,28 +157,37 @@ async function ctxDeleteSession() {
     refreshSessionsList();
 }
 
-// ── Finished-session overview ──────────────────────────
+// ── Week-by-week details of the current game (instructor) ──
+async function showSessionOverview() {
+    const s = await fetchState();
+    if (s.error) { alert(s.error); return; }
+    renderSessionOverview(s);
+    showScreen('screen-prof-overview');
+}
+
+function backToResults() {
+    showScreen('screen-prof-results');
+}
+
 function renderSessionOverview(s) {
-    document.getElementById('overviewTitle').textContent =
-        `Session Overview — Round ${s.current_round}/${s.total_rounds}`;
+    document.getElementById('overviewTitle').textContent = `Game ${s.game_num}, week by week`;
     const body = document.getElementById('overviewBody');
-    const teams = (s.teams_summary || []).slice().sort((a,b) => teamScore(a) - teamScore(b));
-    if (!teams.length) { body.innerHTML = '<p class="text-muted">This session has no completed rounds yet.</p>'; return; }
+    const teams = (s.teams_summary || []).slice().sort((a, b) => a.total_cost - b.total_cost);
+    if (!teams.length) { body.innerHTML = '<p class="text-muted">No weeks played yet.</p>'; return; }
     body.innerHTML = teams.map((team, i) => {
-        const rankClass = i === 0 ? 'gold' : i === 1 ? 'silver' : i === 2 ? 'bronze' : 'other';
         const roleSummary = team.roles.map(r =>
-            `<span class="role-badge ${r.role}">${r.role}</span> ${escapeHtml(r.player_name)} <span class="text-muted">(${roleScore(r).toFixed(2)})</span>`
+            `<span class="role-badge ${r.role}">${r.role}</span> ${escapeHtml(r.player_name)} <span class="text-muted">(${money(r.cost)})</span>`
         ).join(' · ');
         return `<div class="overview-team">
-            <div class="overview-team-head" onclick="toggleOverviewTeam('${team.id}')">
-                <div class="lb-rank ${rankClass}">${i+1}</div>
+            <button class="overview-team-head" onclick="toggleOverviewTeam('${team.id}')">
+                <div class="lb-rank ${rankClass(i)}">${i + 1}</div>
                 <div class="overview-team-info">
                     <div class="team-name">${escapeHtml(team.name)}</div>
                     <div class="team-members">${roleSummary}</div>
                 </div>
-                <div class="lb-cost">${teamScore(team).toFixed(2)}<span class="unit">EUR</span></div>
+                <div class="lb-cost">${money(team.total_cost)}</div>
                 <span class="overview-toggle" id="overview-toggle-${team.id}">▸</span>
-            </div>
+            </button>
             <div class="overview-team-body" id="overview-body-${team.id}" style="display:none">
                 ${renderOverviewTeamRounds(team)}
             </div>
@@ -201,27 +205,27 @@ function toggleOverviewTeam(tid) {
 }
 
 function renderOverviewTeamRounds(team) {
-    const ROLES_ORDER = ['Retailer', 'Wholesaler', 'Distributor', 'Manufacturer'];
-    const maxRound = Math.max(...team.roles.map(r => (r.rounds || []).length), 0);
-    if (!maxRound) return '<p class="text-muted">No round data.</p>';
+    const weeks = Math.max(...team.roles.map(r => (r.rounds || []).length), 0);
+    if (!weeks) return '<p class="text-muted">No weeks played yet.</p>';
     let html = '';
-    for (let i = 0; i < maxRound; i++) {
-        const rid = `${team.id}-round-${i+1}`;
+    for (let i = 0; i < weeks; i++) {
+        const rid = `${team.id}-week-${i + 1}`;
         html += `<div class="overview-round">
-            <div class="overview-round-head" onclick="toggleOverviewRound('${rid}')">
-                <strong>Round ${i+1}</strong>
+            <button class="overview-round-head" onclick="toggleOverviewRound('${rid}')">
+                <strong>Week ${i + 1}</strong>
                 <span class="overview-toggle" id="overview-rtog-${rid}">▸</span>
-            </div>
+            </button>
             <div class="overview-round-body" id="overview-rbody-${rid}" style="display:none">`;
-        for (const roleName of ROLES_ORDER) {
-            const r = team.roles.find(x => x.role === roleName);
-            if (!r) continue;
-            const rd = (r.rounds || [])[i];
+        for (const role of ROLES) {
+            const r = team.roles.find(x => x.role === role);
+            const rd = r && (r.rounds || [])[i];
             if (!rd) continue;
+            const view = recordView(rd);
+            const stats = seatFields(role).map(([key, label]) => `${label} ${seatValue(key, view)}`).join(' · ');
             html += `<div class="overview-role-row">
-                <div class="overview-role-head"><span class="role-badge ${roleName}">${roleName}</span> ${escapeHtml(r.player_name)} — ordered <strong>${rd.order}</strong>${rd.ai_fallback ? ' <span class="fallback-badge">AI fallback</span>' : ''}</div>
-                <div class="overview-role-stats">Demand ${rd.demand} · Stock ${rd.inventory} · Backlog ${rd.backlog} · Pipeline ${rd.pipeline} · Cost ${rd.cost.toFixed(2)} EUR</div>
-                ${rd.reasoning ? `<div class="overview-reasoning">${escapeHtml(rd.reasoning)}</div>` : ''}
+                <div class="overview-role-head"><span class="role-badge ${role}">${role}</span> ${escapeHtml(r.player_name)}: ordered <strong>${rd.order}</strong>${orderNote(rd)}</div>
+                <div class="overview-role-stats">${stats}</div>
+                ${rd.controller === 'ai' && rd.reasoning ? `<div class="overview-reasoning">${escapeHtml(rd.reasoning)}</div>` : ''}
             </div>`;
         }
         html += '</div></div>';

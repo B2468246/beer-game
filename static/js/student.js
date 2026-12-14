@@ -45,6 +45,7 @@ function handleReconnect(s) {
     const player = s.players[APP.playerId];
     APP.roles = player.roles || [];
     APP.activeRole = APP.roles[0] || null;
+    APP.totalRounds = s.total_rounds;
     if (s.settings && s.settings.play_mode) APP.playMode = s.settings.play_mode;
     // Find team
     for (const t of s.teams) {
@@ -66,11 +67,18 @@ function handleReconnect(s) {
         } else { buildStudentDesignScreen(s); showScreen('screen-student-design'); }
     }
     else if (s.phase === 'playing') {
-        initStudentPlayingFromState(s);
-        renderPause(s.paused);
         showScreen('screen-student-playing');
+        initStudentPlayingFromState(s);
+        if (s.open_orders && s.open_orders.length) {
+            renderOrderForms(s.open_orders, s.open_orders[0].view.week);
+        }
+        renderPause(s.paused);
     }
-    else if (s.phase === 'finished') showScreen('screen-student-results');
+    else if (s.phase === 'finished') {
+        renderStudentResultScreen({ teams: s.teams_summary, standings: s.standings,
+                                    prizes: s.prizes, game_num: s.game_num }, s);
+        showScreen('screen-student-results');
+    }
 }
 
 // ── Student: Game Started ──────────────────────────────
@@ -122,8 +130,8 @@ function buildDesignScreenFromTeam(team, allTeams) {
         pickers.innerHTML += `
         <div class="mb-20">
             <h3><span class="role-badge ${role}">${role}</span> — Design Your Agent</h3>
-            <p class="hint mt-4 mb-8">Write instructions that tell your AI agent how to decide order quantities each round.</p>
-            <textarea id="custom-prompt-${role}" class="strategy-textarea" maxlength="${APP.config.limits.max_prompt_chars}" placeholder="e.g. Order exactly what was demanded. / Keep a safety stock of 5 units above expected demand. / Be conservative for the first 4 rounds, then match the average of the last 3 demands plus 2 extra."></textarea>
+            <p class="hint mt-4 mb-8">Write instructions that tell your AI agent how to decide its order each week.</p>
+            <textarea id="custom-prompt-${role}" class="strategy-textarea" maxlength="${APP.config.limits.max_prompt_chars}" placeholder="e.g. Order exactly what was demanded. / Keep a safety stock of 5 units above expected demand. / Match the average of the last 3 incoming orders plus 2 extra."></textarea>
         </div>`;
     }
 }
@@ -132,7 +140,7 @@ async function lockIn() {
     const custom_prompts = {};
     for (const role of APP.roles) {
         const prompt = document.getElementById(`custom-prompt-${role}`).value.trim();
-        if (!prompt) { alert(`Please write a strategy for ${role}`); return; }
+        if (!prompt) { alert(`Please write instructions for the ${role}.`); return; }
         custom_prompts[role] = prompt;
     }
     const result = await api('/api/lock-in', { custom_prompts });
@@ -150,90 +158,99 @@ async function lockIn() {
 // ── Student: Playing ───────────────────────────────────
 function initStudentPlayingFromState(s) {
     if (s.rounds_data && APP.teamId && s.rounds_data[APP.teamId]) {
-        for (const role of APP.roles) {
-            const rounds = s.rounds_data[APP.teamId][role] || [];
-            // render
-        }
-        renderStudentRoleData(s.rounds_data[APP.teamId], s.current_round, s.total_rounds, s.teams_summary);
+        renderStudentRoleData(s.rounds_data[APP.teamId], s.current_round, s.teams_summary);
     }
 }
 
-// ── Human Mode: Order Input ──────────────────────────
+// ── Human seats: the order form ──────────────────────
+// One form per seat this student plays. The figures are the server's seat view, the
+// same numbers an AI agent in that seat is told. The order box starts empty.
 function handleOrderRequest(msg) {
+    renderOrderForms(msg.requests || [], msg.round);
+}
+
+function renderOrderForms(requests, week) {
+    if (!requests.length) return;
     const panel = document.getElementById('humanOrderPanel');
-    const title = document.getElementById('humanOrderTitle');
     const forms = document.getElementById('humanOrderForms');
     const submitBtn = document.getElementById('humanOrderSubmitBtn');
     const waiting = document.getElementById('humanOrderWaiting');
 
-    title.textContent = `Round ${msg.round} / ${msg.total_rounds} — Place Your Orders`;
-    APP.openWeek = msg.round;
+    APP.openWeek = week;
+    APP.openViews = {};
+    requests.forEach(r => { APP.openViews[r.role] = r.view; });
+    document.getElementById('humanOrderTitle').textContent = `${weekLabel(week, APP.totalRounds)}: place your order`;
+    forms.className = requests.length > 1 ? 'order-forms multi' : 'order-forms';
+    forms.innerHTML = requests.map(orderFormHtml).join('');
 
-    // The server sends each student only their own seats.
-    const myRequests = msg.requests || [];
-    if (!myRequests.length) return;
-
-    forms.style.display = 'grid';
-    forms.style.gridTemplateColumns = myRequests.length > 1 ? 'repeat(auto-fit, minmax(220px, 1fr))' : '1fr';
-    forms.style.gap = '12px';
-    forms.innerHTML = myRequests.map(r => `
-        <div class="card" style="background:var(--bg);padding:16px;margin:0">
-            <div class="flex justify-between items-center mb-8">
-                <span class="role-badge ${r.role}" style="font-size:15px">${r.role}</span>
-                <span class="text-muted text-sm">${escapeHtml(r.team_name)}</span>
-            </div>
-            <div class="settings-grid" style="gap:8px;grid-template-columns:1fr 1fr 1fr">
-                <div class="text-center">
-                    <div class="text-muted text-xs">Demand</div>
-                    <div style="font-size:22px;font-weight:800;color:#E67E22">${r.demand}</div>
-                </div>
-                <div class="text-center">
-                    <div class="text-muted text-xs">Inventory</div>
-                    <div style="font-size:22px;font-weight:800;color:${r.inventory > 0 ? '#27AE60' : '#95a5a6'}">${r.inventory}</div>
-                </div>
-                <div class="text-center">
-                    <div class="text-muted text-xs">Backlog</div>
-                    <div style="font-size:22px;font-weight:800;color:${r.backlog > 0 ? '#E74C3C' : '#95a5a6'}">${r.backlog}</div>
-                </div>
-            </div>
-            <div class="flex items-center gap-8 mt-8" style="font-size:12px;color:var(--text-muted)">
-                <span>Pipeline: ${r.pipeline}</span>
-                <span>|</span>
-                <span>Incoming: ${r.incoming_shipment}</span>
-                <span>|</span>
-                <span>Cost so far: ${r.cumulative_cost.toFixed(2)} EUR</span>
-            </div>
-            <div class="form-group mt-12" style="margin-bottom:0">
-                <label style="font-weight:700">Your Order</label>
-                <input type="number" id="human-order-${r.role}" class="human-order-input"
-                       data-role="${r.role}"
-                       value="${r.demand}" min="0" max="${APP.config.limits.max_order}" style="font-size:20px;text-align:center;font-weight:700"
-                       onkeydown="if(event.key==='Enter')submitHumanOrders()">
-            </div>
-        </div>
-    `).join('');
-
-    submitBtn.style.display = '';
-    waiting.style.display = 'none';
+    const allSubmitted = requests.every(r => r.submitted != null);
+    submitBtn.style.display = allSubmitted ? 'none' : '';
+    waiting.style.display = allSubmitted ? '' : 'none';
+    forms.querySelectorAll('.human-order-input').forEach(i => { i.disabled = allSubmitted; });
     panel.style.display = '';
+    // The form replaces the "week in progress" note while the player has to decide.
+    const note = document.getElementById('roundProcessingNote');
+    if (note) note.style.display = 'none';
+    refreshBoard();
 
-    // Scroll the panel into view and focus first input
-    setTimeout(() => {
-        panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (!allSubmitted) {
         const first = forms.querySelector('.human-order-input');
-        if (first) first.focus();
-    }, 100);
+        if (first) first.focus({ preventScroll: true });
+    }
 }
 
+function orderFormHtml(r) {
+    const figures = seatFields(r.role).map(([key, label, help]) => `
+        <div class="figure" title="${escapeHtml(help)}">
+            <div class="figure-label">${label}</div>
+            <div class="figure-value">${seatValue(key, r.view)}</div>
+        </div>`).join('');
+    const last = r.last_order != null ? `Last week you ordered ${r.last_order}.` : 'This is your first order.';
+    const verb = r.role === 'Factory' ? 'Units to brew' : 'Your order';
+    const inputId = `human-order-${r.role}`;
+    return `<div class="order-form">
+        <div class="flex justify-between items-center mb-8">
+            <span class="role-badge ${r.role}">${r.role}</span>
+            <span class="text-muted text-sm">${escapeHtml(r.team_name)}</span>
+        </div>
+        <div class="figures">${figures}</div>
+        <div class="form-group mt-12" style="margin-bottom:0">
+            <label for="${inputId}">${verb}</label>
+            <input type="number" id="${inputId}" class="human-order-input" data-role="${r.role}"
+                   inputmode="numeric" min="0" max="${APP.config.limits.max_order}" step="1"
+                   value="${r.submitted != null ? r.submitted : ''}"
+                   onkeydown="if(event.key==='Enter')submitHumanOrders()">
+            <div class="hint">${last} Whole number from 0 to ${APP.config.limits.max_order}.</div>
+        </div>
+    </div>`;
+}
+
+// An order this many times the incoming order (and at least LARGE_ORDER_MIN) is
+// confirmed first, to catch typing mistakes such as 80 for 8.
+const LARGE_ORDER_FACTOR = 5;
+const LARGE_ORDER_MIN = 20;
+
 async function submitHumanOrders() {
-    const inputs = document.querySelectorAll('.human-order-input');
+    const inputs = [...document.querySelectorAll('.human-order-input')];
     const submitBtn = document.getElementById('humanOrderSubmitBtn');
     const waiting = document.getElementById('humanOrderWaiting');
     const maxOrder = APP.config.limits.max_order;
 
-    const orders = [...inputs].map(input => ({ role: input.dataset.role, order: Number(input.value) }));
+    if (inputs.some(i => i.value.trim() === '')) {
+        alert(inputs.length > 1 ? 'Enter an order for each of your roles.' : 'Enter your order.');
+        return;
+    }
+    const orders = inputs.map(i => ({ role: i.dataset.role, order: Number(i.value) }));
     if (orders.some(o => !Number.isInteger(o.order) || o.order < 0 || o.order > maxOrder)) {
         alert(`Each order must be a whole number from 0 to ${maxOrder}.`);
+        return;
+    }
+    const large = orders.filter(o => {
+        const incoming = APP.openViews[o.role] ? APP.openViews[o.role].incoming_order : 0;
+        return o.order >= Math.max(LARGE_ORDER_MIN, LARGE_ORDER_FACTOR * incoming);
+    });
+    if (large.length && !confirm(large.map(o => `${o.role}: ${o.order} units`).join('\n') +
+                                 '\n\nThis is a large order. Place it?')) {
         return;
     }
     submitBtn.style.display = 'none';
@@ -241,8 +258,6 @@ async function submitHumanOrders() {
         const r = await api('/api/submit-order', { role: o.role, round: APP.openWeek, order: o.order });
         if (r.error) { alert(r.error); submitBtn.style.display = ''; return; }
     }
-
-    // Disable inputs
     inputs.forEach(i => i.disabled = true);
     waiting.style.display = '';
 }
@@ -250,112 +265,108 @@ async function submitHumanOrders() {
 function handleOrderSubmitted(msg) {
     const progress = document.getElementById('humanOrderProgress');
     if (progress) {
-        progress.textContent = `(${msg.orders_received} / ${msg.orders_expected})`;
+        progress.textContent = `(${msg.orders_received} of ${msg.orders_expected} orders in)`;
     }
-    // If all orders are in, hide the panel (round_complete will follow)
-    if (msg.orders_received >= msg.orders_expected) {
-        setTimeout(() => {
-            const p = document.getElementById('humanOrderPanel');
-            if (p) p.style.display = 'none';
-        }, 500);
-    }
+}
+
+// The week is over: the form closes until the next week opens.
+function closeOrderForms() {
+    const panel = document.getElementById('humanOrderPanel');
+    if (panel) panel.style.display = 'none';
+    APP.openWeek = null;
+    APP.openViews = {};
 }
 
 function updateStudentPlaying(msg) {
-    // Find this player's team
     const team = msg.teams.find(t => t.id === APP.teamId);
     if (!team) return;
-
-    updateStudentRoundProgress(msg.round, msg.total_rounds);
-
-    // Build round data from team.roles
     const data = {};
-    for (const r of team.roles) {
-        data[r.role] = r.rounds || [];
-    }
-    renderStudentRoleData(data, msg.round, msg.total_rounds, msg.teams);
+    for (const r of team.roles) data[r.role] = r.rounds || [];
+    renderStudentRoleData(data, msg.round, msg.teams);
 }
 
-function updateStudentRoundProgress(round, total) {
-    document.getElementById('studentRoundProgress').textContent = `Round ${round} / ${total}`;
-    document.getElementById('studentRoundBar').style.width = `${(round/total)*100}%`;
+function updateStudentRoundProgress(week) {
+    const total = APP.totalRounds;
+    document.getElementById('studentRoundProgress').textContent = weekLabel(week, total);
+    document.getElementById('studentRoundBar').style.width = total ? `${(week / total) * 100}%` : '0%';
 }
 
-function renderStudentRoleData(roleData, round, totalRounds, teamsSummary) {
+// The weekly history of the active role: the numbers decided on, the order, the week's cost.
+function renderStudentRoleData(roleData, round, teamsSummary) {
     const role = APP.activeRole;
     if (!role || !roleData[role]) return;
 
     document.getElementById('studentRoleTitle').innerHTML =
-        `<span class="role-badge ${role}">${role}</span> — ${escapeHtml(APP.playerName)}`;
+        `<span class="role-badge ${role}">${role}</span> ${escapeHtml(APP.playerName)}`;
 
-    // Role tabs
     if (APP.roles.length > 1) {
         const tabsEl = document.getElementById('roleTabs');
         tabsEl.style.display = 'flex';
         tabsEl.innerHTML = APP.roles.map(r =>
-            `<div class="tab ${r === APP.activeRole ? 'active' : ''}" onclick="switchRole('${r}')">${r}</div>`
+            `<button class="tab ${r === APP.activeRole ? 'active' : ''}" onclick="switchRole('${r}')">${r}</button>`
         ).join('');
     }
 
-    renderGameBoard(roleData, round, totalRounds, teamsSummary);
+    renderGameBoard(roleData, round, teamsSummary);
+    requestAnimationFrame(() => renderCharts(roleData, role));
+    updateStudentRoundProgress(round);
 
-    // Charts
-    requestAnimationFrame(() => renderCharts(roleData, role, totalRounds));
-
-    // Update round progress
-    updateStudentRoundProgress(round, totalRounds);
-
-    // Round table
-    const tbody = document.getElementById('roundTableBody');
+    const fields = seatFields(role);
+    const showReasoning = APP.playMode !== 'human';
+    document.getElementById('roundTableHead').innerHTML = `<tr><th>Week</th>` +
+        fields.map(([, label, help]) => `<th title="${escapeHtml(help)}">${label}</th>`).join('') +
+        `<th>Order</th><th>Week cost</th>${showReasoning ? '<th>Reasoning</th>' : ''}</tr>`;
     const rounds = roleData[role] || [];
-    tbody.innerHTML = rounds.map(r => `<tr>
-        <td>${r.round}</td>
-        <td>${r.demand}</td>
-        <td>${r.inventory}</td>
-        <td class="${r.backlog > 0 ? 'backlog-cell' : ''}">${r.backlog}</td>
-        <td>${r.pipeline}</td>
-        <td class="order-cell">${r.order}</td>
-        <td class="cost-cell">${r.cost.toFixed(2)}</td>
-        <td><span class="reasoning-toggle" onclick="this.nextElementSibling.classList.toggle('open')">&#129302; AI</span>
-            <div class="reasoning-box">${escapeHtml(r.reasoning || '')}</div></td>
-    </tr>`).join('');
+    document.getElementById('roundTableBody').innerHTML = rounds.map(r => {
+        const view = recordView(r);
+        const cells = fields.map(([key]) =>
+            `<td class="${key === 'backlog' && r.backlog > 0 ? 'backlog-cell' : ''}">${seatValue(key, view)}</td>`
+        ).join('');
+        return `<tr><td>${r.round}</td>${cells}
+            <td class="order-cell">${r.order}${orderNote(r)}</td>
+            <td class="cost-cell">${money(r.cost)}</td>
+            ${showReasoning ? `<td>${reasoningCell(r)}</td>` : ''}</tr>`;
+    }).join('');
+}
+
+// Orders nobody chose: fixed warm-up orders and AI fallbacks.
+function orderNote(r) {
+    if (r.controller === 'warm_up') return ' <span class="text-muted text-xs">(warm-up)</span>';
+    if (r.ai_fallback) return ' <span class="fallback-badge" title="No AI decision this week: the order was the incoming order">fallback</span>';
+    return '';
+}
+
+function reasoningCell(r) {
+    if (!r.reasoning) return '';
+    return `<button class="reasoning-toggle" onclick="this.nextElementSibling.classList.toggle('open')">Show</button>
+        <div class="reasoning-box">${escapeHtml(r.reasoning)}</div>`;
 }
 
 function switchRole(role) {
     APP.activeRole = role;
     fetchState().then(s => {
         if (s.rounds_data && APP.teamId) {
-            renderStudentRoleData(s.rounds_data[APP.teamId], s.current_round, s.total_rounds, s.teams_summary);
+            renderStudentRoleData(s.rounds_data[APP.teamId], s.current_round, s.teams_summary);
         }
     });
 }
 
 // ── Student: Results ───────────────────────────────────
-function renderStudentResults(msg, leaderboardTeams, gameNum) {
-    const teams = leaderboardTeams || msg.teams;
-    const isMultiGame = (gameNum || 1) > 1;
-    const myTeam = teams.find(t => t.id === APP.teamId);
-    const rank = myTeam ? teams.indexOf(myTeam) + 1 : '?';
-    const costLabel = isMultiGame ? 'cumulative' : 'total';
-    document.getElementById('studentFinalRank').innerHTML = `
-        <div class="counter">#${rank}</div>
-        <p class="mt-8" style="font-size:18px">${myTeam ? escapeHtml(myTeam.name) : ''} — ${myTeam ? teamScore(myTeam).toFixed(2) : '?'} EUR ${isMultiGame ? '<span class="text-muted text-sm">(cumulative)</span>' : ''}</p>`;
-
-    // Leaderboard note
-    const note = document.getElementById('studentLeaderboardNote');
-    if (note && isMultiGame) note.textContent = `(cumulative — ${gameNum} games)`;
-
-    // Leaderboard (cumulative)
-    const container = document.getElementById('studentLeaderboard');
-    container.innerHTML = teams.map((team, i) => {
-        const rankClass = i === 0 ? 'gold' : i === 1 ? 'silver' : i === 2 ? 'bronze' : 'other';
+// This game's ranking of teams by total cost, with the student's own team marked.
+function renderStudentResults(teams, gameNum) {
+    const sorted = [...teams].sort((a, b) => a.total_cost - b.total_cost);
+    const myTeam = sorted.find(t => t.id === APP.teamId);
+    const rank = myTeam ? sorted.indexOf(myTeam) + 1 : null;
+    document.getElementById('studentFinalRank').innerHTML = myTeam ? `
+        <div class="counter">#${rank} of ${sorted.length}</div>
+        <p class="mt-8" style="font-size:18px">${escapeHtml(myTeam.name)}: total cost ${money(myTeam.total_cost)}</p>` : '';
+    document.getElementById('studentLeaderboardNote').textContent = `(game ${gameNum})`;
+    document.getElementById('studentLeaderboard').innerHTML = sorted.map((team, i) => {
         const isMe = team.id === APP.teamId;
-        return `<div class="leaderboard-item" style="${isMe ? 'background:#EBF5FB' : ''}">
-            <div class="lb-rank ${rankClass}">${i+1}</div>
-            <div class="lb-info">
-                <div class="team-name">${escapeHtml(team.name)}${isMe ? ' (you)' : ''}</div>
-            </div>
-            <div class="lb-cost">${teamScore(team).toFixed(2)} EUR</div>
+        return `<div class="leaderboard-item${isMe ? ' is-me' : ''}">
+            <div class="lb-rank ${rankClass(i)}">${i + 1}</div>
+            <div class="lb-info"><div class="team-name">${escapeHtml(team.name)}${isMe ? ' (your team)' : ''}</div></div>
+            <div class="lb-cost">${money(team.total_cost)}</div>
         </div>`;
     }).join('');
 }

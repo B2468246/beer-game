@@ -323,6 +323,8 @@ def test_spoofed_human_orders_are_refused(client):
     {"play_mode": "evil"}, {"holding_cost": "x"}, {"backlog_cost": 11},
     {"demand_type": "chaos"}, {"total_games": 6}, {"show_total_weeks": "yes"},
     {"factory_incoming_placeholder": 4}, {"lead_time": 0}, {"unknown": 1},
+    {"demand_type": "step_variance"}, {"warm_up_weeks": -1}, {"demand_seed": 1.5},
+    {"individual_prizes": 1}, {"demand_mean": "high"},
 ])
 def test_invalid_settings_are_refused_and_change_nothing(client, update):
     sid = create_session(client, rounds=12)
@@ -472,7 +474,7 @@ def test_students_get_only_their_own_seat_during_play(client):
     assert list(state["rounds_data"]) == [own["id"]]
     rows = state["rounds_data"][own["id"]]
     assert "demand" in rows["Wholesaler"][0] and "cost" in rows["Wholesaler"][0]
-    for role in ["Retailer", "Distributor", "Manufacturer"]:
+    for role in ["Retailer", "Distributor", "Factory"]:
         assert set(rows[role][0]) == {"round", "pipeline_detail"}, role
     (summary,) = state["teams_summary"]
     assert summary["id"] == own["id"] and "total_cost" not in summary

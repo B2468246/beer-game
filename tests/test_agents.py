@@ -50,7 +50,7 @@ def test_prompt_states_the_three_week_delay(role):
     prompt = system_prompt(role, default_settings(), "")
 
     assert "3 weeks" in prompt
-    if role == "Manufacturer":
+    if role == "Factory":
         assert "1 week in production and then 2 weeks in transit" in prompt
         assert "unlimited" in prompt
         assert "short" not in prompt
@@ -63,7 +63,7 @@ def test_prompt_never_says_manufacturer():
     for role in ROLES:
         assert "Manufacturer" not in system_prompt(role, settings, "")
         assert "Manufacturer" not in week_message(view(role), [])
-    assert "You are the Factory" in system_prompt("Manufacturer", settings, "")
+    assert "You are the Factory" in system_prompt("Factory", settings, "")
 
 
 @pytest.mark.parametrize("holding, backlog, expected", [
@@ -125,7 +125,7 @@ def test_only_the_retailer_is_told_customer_demand():
 
 def test_week_message_shows_the_supply_line():
     wholesaler = week_message(view("Wholesaler"), [])
-    factory = week_message(view("Manufacturer", in_transit=9, in_production=4, on_order=0), [])
+    factory = week_message(view("Factory", in_transit=9, in_production=4, on_order=0), [])
 
     assert "In transit to you: 9 units" in wholesaler
     assert "On order from the Distributor, not yet shipped: 5 units" in wholesaler

@@ -40,8 +40,8 @@
     --wholesaler-bg: #E8F5E9;
     --distributor: #42A5F5;
     --distributor-bg: #E3F2FD;
-    --manufacturer: #AB47BC;
-    --manufacturer-bg: #F3E5F5;
+    --factory: #AB47BC;
+    --factory-bg: #F3E5F5;
     --customer: #FFB74D;
     --customer-bg: #FFF3E0;
 
@@ -485,8 +485,7 @@ textarea { resize: vertical; min-height: 80px; }
 .info-card .role.Retailer    { background: #FF7043; }
 .info-card .role.Wholesaler  { background: #66BB6A; }
 .info-card .role.Distributor { background: #42A5F5; }
-.info-card .role.Factory,
-.info-card .role.Manufacturer { background: #AB47BC; }
+.info-card .role.Factory { background: #AB47BC; }
 .info-card .row { display: flex; justify-content: space-between; padding: 2px 0; }
 .info-card .row .label { color: #5F6E7D; }
 .info-card .row .val   { font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -580,7 +579,7 @@ textarea { resize: vertical; min-height: 80px; }
 .role-badge.Retailer { background: var(--retailer-bg); color: var(--retailer); }
 .role-badge.Wholesaler { background: var(--wholesaler-bg); color: var(--wholesaler); }
 .role-badge.Distributor { background: var(--distributor-bg); color: var(--distributor); }
-.role-badge.Manufacturer { background: var(--manufacturer-bg); color: var(--manufacturer); }
+.role-badge.Factory { background: var(--factory-bg); color: var(--factory); }
 
 /* ═══ PAUSE BANNER AND AI FALLBACK BADGE ═══ */
 .pause-banner { border: 2px solid var(--accent); background: #FDEDEC; }
@@ -1039,7 +1038,7 @@ textarea { resize: vertical; min-height: 80px; }
 
 .best-team-banner {
     display: grid;
-    grid-template-columns: 60px 1fr auto;
+    grid-template-columns: 1fr auto;
     align-items: center;
     gap: 18px;
     padding: 20px 24px;
@@ -1048,17 +1047,6 @@ textarea { resize: vertical; min-height: 80px; }
     border-radius: 14px;
     margin-bottom: 20px;
     box-shadow: 0 6px 20px rgba(212, 162, 76, 0.2);
-}
-.best-team-banner .medal {
-    width: 56px;
-    height: 56px;
-    border-radius: 50%;
-    background: linear-gradient(135deg, #F7D560, #D4A24C, #A07628);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 30px;
-    box-shadow: 0 4px 14px rgba(212, 162, 76, 0.5), inset 0 2px 4px rgba(255,255,255,0.4);
 }
 .best-team-banner .info {
     min-width: 0;
@@ -1453,3 +1441,35 @@ textarea { resize: vertical; min-height: 80px; }
 .team-summary-table th:first-child { text-align: left; }
 .team-summary-table tbody tr:hover { background: #FFF8EC; }
 
+
+/* ═══ BUTTONS THAT OPEN DETAILS (keyboard and screen readers can use them) ═══ */
+button.leaderboard-item,
+button.overview-team-head,
+button.overview-round-head {
+    width: 100%;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+}
+button.overview-team-head,
+button.overview-round-head { border: none; background: none; }
+.tab { font-family: inherit; }
+button.reasoning-toggle { border: none; background: none; padding: 0; font-family: inherit; }
+.leaderboard-item.is-me { background: #EBF5FB; }
+.data-table tr.is-me td { background: #EBF5FB; }
+.checkbox-label { display: flex; gap: 8px; align-items: center; font-weight: 600; cursor: pointer; }
+.checkbox-label input { width: auto; }
+
+/* ═══ ORDER FORM: the same figures as the board card and the history ═══ */
+.order-forms { display: grid; gap: 12px; grid-template-columns: 1fr; }
+.order-forms.multi { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+.order-form { background: var(--bg); padding: 16px; border-radius: 12px; }
+.figures { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.figure { text-align: center; padding: 6px 4px; background: rgba(255,255,255,0.8); border-radius: 8px; }
+.figure-label { font-size: 11px; color: var(--text-muted); }
+.figure-value { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.human-order-input { font-size: 20px; text-align: center; font-weight: 700; }
+.info-card .order-val { font-weight: 800; color: #E67E22; }
+@media (max-width: 600px) {
+    .figures { grid-template-columns: repeat(2, 1fr); }
+}

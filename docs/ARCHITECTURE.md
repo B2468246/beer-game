@@ -9,8 +9,8 @@ A FastAPI server with a vanilla JavaScript front end. `python server.py` starts 
 | `server.py` | Entry point: runs `beergame.api.app` with uvicorn on `$PORT` (default 8000). |
 | `beergame/config.py` | Roles, default settings, timing constants, `MAX_ORDER`, small helpers for environment variables. |
 | `beergame/store.py` | Sessions in memory, the session bound to the current request or game task, JSON files in `sessions/`. |
-| `beergame/engine.py` | Game mechanics for one team, week by week, and `seat_view`: what a seat sees when it decides. |
-| `beergame/game.py` | The week loop for all teams, AI and human decisions, pause and resume, crash handling. |
+| `beergame/engine.py` | Game mechanics for one team, week by week: `start_week`, `seat_view` (what a seat sees when it decides), `place_orders`, and the bullwhip ratio. No I/O. |
+| `beergame/game.py` | One week loop for every mode: each seat's order comes from its controller (human or AI); warm-up weeks, pause and resume, crash handling. |
 | `beergame/prompts.py` | Prompt v2 for the AI agents and the answer schema. |
 | `beergame/agents.py` | The Claude call per seat and week, error handling, the fake agent, `AgentRuntime`. |
 | `beergame/usage.py` | Metering of AI calls: tokens and estimated cost per session and per server process, reservations, capacity check. |
@@ -19,7 +19,8 @@ A FastAPI server with a vanilla JavaScript front end. `python server.py` starts 
 | `beergame/views.py` | What each viewer gets: the full state for the instructor, a filtered state and filtered broadcasts for each student. |
 | `beergame/api.py` | HTTP routes, the app lifespan, the body size limit and error responses. |
 | `beergame/ws.py` | WebSocket clients per session, their sign-in message, and broadcasting through `views`. |
-| `beergame/results.py`, `export.py`, `teams.py` | Summaries and the game archive, CSV export, team formation. |
+| `beergame/results.py` | Team summaries per game (cost and bullwhip per role), standings of players across games, prizes, the game archive. |
+| `beergame/export.py`, `teams.py` | CSV export with the same figures as the order form, team formation. |
 | `static/` | The single-page front end (`index.html`, `js/`, `css/`) and the in-app guides. |
 
 ## Access and limits
@@ -48,10 +49,14 @@ A FastAPI server with a vanilla JavaScript front end. `python server.py` starts 
 `views.state_for(viewer)` builds `/api/state` for each viewer. A student gets their own
 player, their own team, and during play only their teammates' shipments in transit (no
 stock, orders or costs of other seats, no other teams). After the game the student sees
-their team in full and the other teams' costs. `views.message_for` filters every
-broadcast the same way; message types not listed in `STUDENT_MESSAGES` (for example
-settings) never reach students. Game metadata, AI usage and pause reasons are for the
-instructor only.
+their team in full, the other teams' costs, the standings and the prizes. Students get
+only the settings in `views.STUDENT_SETTINGS`: no demand pattern, and the number of
+weeks only when `show_total_weeks` is on. Only the Retailer's records and order form
+carry customer demand; the bullwhip ratios appear after the game. An open order form
+comes back on reload (`open_orders`, with the order already submitted).
+`views.message_for` filters every broadcast the same way; message types not listed in
+`STUDENT_MESSAGES` (for example settings) never reach students. Game metadata, AI usage
+and pause reasons are for the instructor only.
 
 ### The API key
 
@@ -77,17 +82,72 @@ that would wipe a running game answer 409. `/docs` and `/openapi.json` are off.
 
 Errors come back as `{"error": "<sentence for the user>"}` with the status code.
 
+## Settings
+
+`config.default_settings()` gives a new session the classroom defaults: 36 weeks per
+game, 3 games, the number of weeks hidden from players and agents (`show_total_weeks`),
+no warm-up weeks, a shipping delay of 2 weeks, a starting flow of 4 units in every
+shipping and production slot, 12 units in stock, $0.50 holding and $1.00 backlog cost
+per unit and week, the classic step demand (4 until week 4, then 8), and no individual
+prizes. `demand_type: "normal"` draws customer demand from a normal distribution with
+`demand_mean`, `demand_std` and `demand_seed` (rounded, never below 0); the same seed
+gives the same demand in every game.
+
 ## A week
 
-1. Every stage receives the shipment due this week.
-2. The factory's finished production enters its shipping pipeline.
-3. Every stage ships its customer's order plus backlog, as far as stock allows.
-4. Every seat decides on the same post-shipping view (`engine.seat_view`).
-5. Orders are placed and the week's costs are booked (`engine.place_orders`).
+`engine.py` plays one team; `game.play_week` runs every team through the same steps.
 
-An order placed in week t arrives in week t+3 for every role. Each weekly record stores
-the mechanics plus who decided: `controller` (`ai` or `human`), `reasoning`,
-`ai_fallback` and `ai_error`.
+1. Every stage receives the shipment due this week (`receive_shipments`).
+2. Every stage ships its customer's order plus backlog, as far as stock allows
+   (`ship_downstream`).
+3. Every seat decides on the same post-shipping view (`seat_view`): the shipment
+   received, the incoming order (customer demand for the Retailer), on hand, backlog,
+   in transit, on order (Factory: in production), inventory position and cost so far.
+   A human sees these figures in the order form, an AI agent gets them in its weekly
+   message.
+4. Orders are placed and the week's costs are booked (`place_orders`).
+5. The Factory's order of this week starts production; last week's batch enters its
+   shipping pipeline (`finish_production`).
+
+An order placed in week t arrives in week t+3 for every role. "On order" is what the
+supplier still owes (Sterman's supply line): each stage except the Factory starts with
+an order slip of one week's flow, which the supplier always ships in week 1, so on order
+equals the supplier's backlog toward the stage. Inventory position is on hand + in
+transit + on order − backlog. These figures are for display and decisions only; they
+never change shipments or costs (pinned in `tests/test_engine.py`).
+
+Each seat's order comes from its controller (`team["controllers"]`, set by
+`game.seat_controllers()` from the play mode). In the first `warm_up_weeks` every order
+is fixed at the starting flow and nobody is asked. AI seats are asked in parallel; human
+seats get an order form through `state["open_week"]` (`order_request` broadcast,
+`POST /api/submit-order`). A human order missing after `HUMAN_ORDER_TIMEOUT_SECONDS`
+becomes the week's incoming order.
+
+Each weekly record stores the decision-time figures (`demand`, `incoming_shipment`,
+`shipped`, `inventory`, `backlog`, `pipeline` = in transit, `in_production`,
+`outstanding` = on order before this week's order, `inventory_position`), the `order`,
+`cost` and `cumulative_cost`, plus who decided: `controller` (`ai`, `human` or
+`warm_up`), `reasoning`, `ai_fallback` and `ai_error`. The CSV export uses the same
+labels as the order form.
+
+## Results
+
+- **Ranking per game:** teams by total team cost, the cheapest first.
+- **Bullwhip:** for each stage, the variance of its orders divided by the variance of
+  customer demand over the game (population variances; `engine.bullwhip`). It is `null`
+  ("n/a") when customer demand did not vary.
+- **Standings across games:** every finished game counts the team cost for each player
+  in it; players are ranked by their average per game (`results.player_standings`), so
+  they follow players even when teams are formed again.
+- **Prizes:** the winning team of the game; with the setting `individual_prizes` and at
+  least two teams also the cheapest stage per role (`results.compute_prizes`).
+
+## Session files
+
+Each session is saved as JSON in `sessions/` (or `BEERGAME_SESSIONS_DIR`) with
+`"format": 2` (`store.SESSION_FORMAT`). Files saved by an older version (other role
+names and record fields) are skipped at start with a log line. A game that was running
+when the server stopped comes back in the design phase.
 
 ## AI agents
 

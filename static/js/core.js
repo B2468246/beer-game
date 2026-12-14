@@ -16,7 +16,9 @@ const APP = {
     activeRole: null,
     teamId: null,
     playMode: 'ai',
+    totalRounds: null,    // the number of weeks; null for students when it is not shown
     openWeek: null,       // student: the week whose order form is open
+    openViews: {},        // student: {role: seat view} of the open week's order forms
     config: null,         // GET /api/config: sign-in needs, AI availability, limits
     accessCode: null,     // instructor: kept in sessionStorage for this tab only
     uiKey: null,          // instructor's own API key (self-hosting only): page memory only
@@ -157,4 +159,49 @@ async function fetchState() {
 
 function escapeHtml(str) {
     return String(str).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+// ── One vocabulary for the game ────────────────────────
+const ROLES = ['Retailer', 'Wholesaler', 'Distributor', 'Factory'];
+
+function money(amount) {
+    return `$${Number(amount).toFixed(2)}`;
+}
+
+// "Week 5", or "Week 5 of 36" when the number of weeks is shown to players.
+function weekLabel(week, total) {
+    return total ? `Week ${week} of ${total}` : `Week ${week}`;
+}
+
+// The figures a seat decides on, in the order form, on the board card and in the
+// history table: [key, label, explanation]. Keys are those of the server's seat view.
+function seatFields(role) {
+    return [
+        ['incoming_shipment', 'Shipment received', 'Units that arrived from your supplier this week'],
+        role === 'Retailer'
+            ? ['incoming_order', 'Customer demand', 'What your customers asked for this week']
+            : ['incoming_order', 'Incoming order', 'The order your customer placed with you'],
+        ['on_hand', 'On hand', 'Units in stock after this week\'s shipping'],
+        ['backlog', 'Backlog', 'Units you owe your customer'],
+        ['in_transit', 'In transit', 'Units on their way to you'],
+        role === 'Factory'
+            ? ['in_production', 'In production', 'Units you are brewing; they then take the shipping delay to arrive']
+            : ['on_order', 'On order', 'Ordered from your supplier but not yet shipped'],
+        ['inventory_position', 'Inventory position', 'On hand + in transit + in production + on order - backlog'],
+        ['cost_so_far', 'Cost so far', 'Holding and backlog cost up to and including this week'],
+    ];
+}
+
+function seatValue(key, view) {
+    return key === 'cost_so_far' ? money(view[key]) : view[key];
+}
+
+// A weekly record (server field names) as the seat view it was decided on.
+function recordView(r) {
+    return {
+        week: r.round, incoming_order: r.demand, incoming_shipment: r.incoming_shipment,
+        on_hand: r.inventory, backlog: r.backlog, in_transit: r.pipeline,
+        in_production: r.in_production, on_order: r.outstanding,
+        inventory_position: r.inventory_position, cost_so_far: r.cumulative_cost,
+    };
 }

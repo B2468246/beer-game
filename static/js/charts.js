@@ -80,60 +80,30 @@ function drawLineChart(canvasId, datasets, maxRounds) {
     });
 }
 
-function renderCharts(roleData, role, totalRounds) {
+// The active role's own charts during play. Only the Retailer's incoming orders are
+// customer demand; the x axis grows with the weeks played unless the total is shown.
+function renderCharts(roleData, role) {
     const rounds = roleData[role] || [];
     if (rounds.length === 0) return;
+    const weeks = Math.max(APP.totalRounds || 0, rounds.length);
 
-    // Orders vs Demand
+    const label = document.getElementById('chartOrdersDemandLabel');
+    if (label) label.textContent = role === 'Retailer' ? 'Customer demand' : 'Incoming order';
     drawLineChart('chartOrdersDemand', [
-        { data: rounds.map(r => r.order), color: '#E67E22', fill: false },
-        { data: rounds.map(r => r.demand), color: '#95A5A6', fill: false },
-    ], totalRounds);
-
-    // Inventory & Backlog
+        { data: rounds.map(r => r.order), color: '#E67E22' },
+        { data: rounds.map(r => r.demand), color: '#7F8C8D' },
+    ], weeks);
     drawLineChart('chartInventory', [
         { data: rounds.map(r => r.inventory), color: '#27AE60', fill: true },
         { data: rounds.map(r => -r.backlog), color: '#E74C3C', fill: true },
-    ], totalRounds);
-
-    // Cumulative Cost
+    ], weeks);
     drawLineChart('chartCost', [
         { data: rounds.map(r => r.cumulative_cost), color: '#E74C3C', fill: true },
-    ], totalRounds);
-
-    // Team charts (all 4 roles)
-    const ROLE_COLORS = { Retailer: '#FF7043', Wholesaler: '#66BB6A', Distributor: '#42A5F5', Manufacturer: '#AB47BC' };
-    const teamRoleDatasets = Object.keys(ROLE_COLORS).map(rn => ({
-        data: (roleData[rn] || []).map(r => r.cumulative_cost),
-        color: ROLE_COLORS[rn],
-        fill: false,
-    }));
-    drawLineChart('chartTeamRoles', teamRoleDatasets, totalRounds);
-
-    // Team total cumulative (sum across roles per round)
-    const nRounds = Math.max(...Object.values(roleData).map(rs => (rs || []).length), 0);
-    const teamTotal = [];
-    for (let i = 0; i < nRounds; i++) {
-        let s = 0;
-        for (const rn of Object.keys(ROLE_COLORS)) {
-            const rs = roleData[rn] || [];
-            if (rs[i]) s += rs[i].cumulative_cost;
-        }
-        teamTotal.push(s);
-    }
-    drawLineChart('chartTeamTotal', [{ data: teamTotal, color: '#E67E22', fill: true }], totalRounds);
-
-    // Bullwhip bar chart
-    drawBullwhipChart('chartBullwhip', roleData);
+    ], weeks);
 }
 
-function variance(arr) {
-    if (!arr || arr.length < 2) return 0;
-    const m = arr.reduce((a, b) => a + b, 0) / arr.length;
-    return arr.reduce((a, b) => a + (b - m) * (b - m), 0) / arr.length;
-}
-
-function drawBullwhipChart(canvasId, roleData) {
+// Bars of the bullwhip ratio per stage ({role: value or null}); null is labelled n/a.
+function drawBullwhipChart(canvasId, ratios, colors) {
     const canvas = document.getElementById(canvasId);
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -146,17 +116,9 @@ function drawBullwhipChart(canvasId, roleData) {
     const pad = { top: 14, right: 20, bottom: 30, left: 44 };
     const cw = W - pad.left - pad.right, ch = H - pad.top - pad.bottom;
 
-    const ROLE_COLORS = { Retailer: '#FF7043', Wholesaler: '#66BB6A', Distributor: '#42A5F5', Manufacturer: '#AB47BC' };
-    const roles = Object.keys(ROLE_COLORS);
-    const values = roles.map(rn => {
-        const rs = roleData[rn] || [];
-        const orders = rs.map(r => r.order);
-        const demands = rs.map(r => r.demand);
-        const vd = variance(demands);
-        return vd > 0 ? variance(orders) / vd : 0;
-    });
-
-    const yMax = Math.max(1.5, ...values.map(v => v * 1.2));
+    const values = ROLES.map(r => ratios[r]);
+    // A multiple of 2, so the four gridlines fall on multiples of 0.5 (1.0 among them).
+    const yMax = 2 * Math.ceil(Math.max(1.6, ...values.filter(v => v != null).map(v => v * 1.2)) / 2);
     ctx.clearRect(0, 0, W, H);
 
     // y axis
@@ -168,29 +130,26 @@ function drawBullwhipChart(canvasId, roleData) {
         ctx.fillStyle = '#888'; ctx.font = '11px Arial'; ctx.textAlign = 'right';
         ctx.fillText(yVal.toFixed(1), pad.left - 6, y + 4);
     }
-    // reference line at 1.0 (no amplification)
+    // reference line at 1.0 (orders vary as much as customer demand)
     const yOne = pad.top + ch - (1 / yMax) * ch;
-    ctx.strokeStyle = '#E74C3C'; ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = '#7F8C8D'; ctx.setLineDash([4, 4]);
     ctx.beginPath(); ctx.moveTo(pad.left, yOne); ctx.lineTo(W - pad.right, yOne); ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = '#E74C3C'; ctx.font = '10px Arial'; ctx.textAlign = 'left';
+    ctx.fillStyle = '#7F8C8D'; ctx.font = '10px Arial'; ctx.textAlign = 'left';
     ctx.fillText('1.0 (no amplification)', pad.left + 6, yOne - 3);
 
-    // bars
-    const barW = cw / roles.length * 0.55;
-    const slot = cw / roles.length;
-    roles.forEach((rn, i) => {
+    const slot = cw / ROLES.length;
+    const barW = slot * 0.55;
+    ROLES.forEach((role, i) => {
         const v = values[i];
         const x = pad.left + slot * i + (slot - barW) / 2;
-        const h = (v / yMax) * ch;
+        const h = v == null ? 0 : (v / yMax) * ch;
         const y = pad.top + ch - h;
-        ctx.fillStyle = ROLE_COLORS[rn];
+        ctx.fillStyle = colors[role];
         ctx.fillRect(x, y, barW, h);
-        // value label
         ctx.fillStyle = '#2C3E50'; ctx.font = 'bold 12px Arial'; ctx.textAlign = 'center';
-        ctx.fillText(v.toFixed(2), x + barW / 2, y - 4);
-        // role label
+        ctx.fillText(v == null ? 'n/a' : v.toFixed(2), x + barW / 2, y - 4);
         ctx.fillStyle = '#7F8C8D'; ctx.font = '11px Arial';
-        ctx.fillText(rn, x + barW / 2, H - 10);
+        ctx.fillText(role, x + barW / 2, H - 10);
     });
 }

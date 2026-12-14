@@ -83,6 +83,7 @@ function handleWSMessage(msg) {
             break;
         case 'game_begin':
             if (msg.play_mode) APP.playMode = msg.play_mode;
+            APP.totalRounds = msg.total_rounds || null;  // students get it only when shown
             if (APP.isStudent) {
                 if (APP.playMode === 'human') {
                     showGuide('human', 'screen-student-playing');
@@ -99,11 +100,11 @@ function handleWSMessage(msg) {
             handleOrderSubmitted(msg);
             break;
         case 'round_processing':
-            { const n = document.getElementById('roundProcessingNote'); if (n) n.style.display = ''; }
+            showWeekInProgress(msg);
             break;
         case 'round_complete':
             { const n = document.getElementById('roundProcessingNote'); if (n) n.style.display = 'none'; }
-            { const m = document.getElementById('humanOrderPanel'); if (m) m.style.display = 'none'; }
+            closeOrderForms();
             handleRoundComplete(msg);
             break;
         case 'player_unlocked':
@@ -139,4 +140,18 @@ function handleWSMessage(msg) {
             }
             break;
     }
+}
+
+// Students: a note while a week is being played. In warm-up weeks every order is fixed.
+function showWeekInProgress(msg) {
+    const note = document.getElementById('roundProcessingNote');
+    if (!note) return;
+    const title = document.getElementById('roundProcessingTitle');
+    const text = document.getElementById('roundProcessingText');
+    title.textContent = `${weekLabel(msg.round, APP.totalRounds)} in progress`;
+    text.textContent = msg.warm_up_order != null
+        ? `Warm-up week: every order is fixed at ${msg.warm_up_order} units.`
+        : APP.playMode === 'human' ? 'Your history and the board update when the week is over.'
+        : 'The AI agents are deciding. Your history and the board update when the week is over.';
+    note.style.display = '';
 }

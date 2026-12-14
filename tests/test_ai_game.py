@@ -8,7 +8,7 @@ from support import (DUMMY_KEY, ROLES, answer, api_error, as_instructor, create_
                      team_records, wait_for_state)
 
 INSTRUCTIONS = {"Retailer": "Order what the customer orders.",
-                "Wholesaler": "Keep 4 extra units.", "Distributor": "", "Manufacturer": ""}
+                "Wholesaler": "Keep 4 extra units.", "Distributor": "", "Factory": ""}
 
 
 def constant_orders(weeks: int, order: int = 4) -> dict:
@@ -141,7 +141,8 @@ def test_csv_has_controller_fallback_reasoning_and_prompt(client, fake_anthropic
                    headers=as_instructor(sid)).text)))
 
     assert len(rows) == 2 * 4
-    retailer_week2 = next(r for r in rows if r["Role"] == "Retailer" and r["Round"] == "2")
+    assert {r["Role"] for r in rows} == set(ROLES)
+    retailer_week2 = next(r for r in rows if r["Role"] == "Retailer" and r["Week"] == "2")
     assert retailer_week2["Game"] == "1"
     assert retailer_week2["Controller"] == "ai"
     assert retailer_week2["AI Fallback"] == "no"

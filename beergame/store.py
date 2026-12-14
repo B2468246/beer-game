@@ -19,6 +19,10 @@ from .config import SESSIONS_DIR, default_settings
 
 sessions: dict[str, dict] = {}
 
+# Raised when the saved session layout changes (format 2: the role "Factory", weekly
+# records with the decision view). Files of another format are not loaded.
+SESSION_FORMAT = 2
+
 current_session_id: ContextVar[Optional[str]] = ContextVar("current_session_id", default=None)
 
 
@@ -70,6 +74,7 @@ def bound_session(sid: str):
 
 def make_empty_session(session_id: str, name: str = "", owner_token_hash: str = "") -> dict:
     return {
+        "format": SESSION_FORMAT,
         "session_id": session_id,
         "name": name or f"Session {session_id}",
         # Only the browser holding the owner token may see or change the session.
@@ -125,11 +130,15 @@ def load_all_sessions() -> None:
             with open(os.path.join(SESSIONS_DIR, fname)) as f:
                 snapshot = json.load(f)
             sid = snapshot.get("session_id") or fname.replace(".json", "")
+            if snapshot.get("format") != SESSION_FORMAT:
+                print(f"[persist] skipped {fname}: saved by an older version")
+                continue
             # A game interrupted by a restart drops back to designing; the week
-            # loop does not resume on its own, so neither does a pause.
+            # loop does not resume on its own, so neither does a pause or an open week.
             if snapshot.get("phase") == "playing":
                 snapshot["phase"] = "designing"
                 snapshot["pause"] = None
+                snapshot["open_week"] = None
             sessions[sid] = snapshot
             loaded += 1
         except Exception as e:

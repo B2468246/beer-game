@@ -1,9 +1,14 @@
-"""Team summaries, leaderboards across games, prizes and the game archive.
+"""Results: team ranking per game, standings across games by player, prizes, the archive.
+
+The Beer Game is scored by team: a team's cost is the sum of its four stages' costs,
+and the cheapest team wins the game. Across games, players are ranked by their teams'
+costs, because teams can be formed again between games.
 
 All functions read the currently bound session through `state`.
 """
 
 from .config import ROLES
+from .engine import bullwhip
 from .store import state
 
 
@@ -20,69 +25,64 @@ def teams_overview() -> list[dict]:
     return overview
 
 
-def get_teams_summary() -> list[dict]:
-    """Summary of all teams for the current game, cheapest first."""
-    summaries = []
-    for team in state["teams"]:
-        roles_info = []
-        total_cost = 0.0
-        for role in ROLES:
-            rd_list = state["rounds_data"].get(team["id"], {}).get(role, [])
-            cost = rd_list[-1]["cumulative_cost"] if rd_list else 0.0
-            total_cost += cost
-            player_id = team["role_map"][role]
-            player = state["players"][player_id]
-            strat = player["strategies"].get(role, "rational")
-            roles_info.append({
-                "role": role,
-                "player_id": player_id,
-                "player_name": player["name"],
-                "strategy": strat,
-                "cost": round(cost, 2),
-                "scored_cost": round(cost, 2),
-                "rounds": rd_list,
-            })
-        summaries.append({
-            "id": team["id"],
-            "name": team["name"],
-            "members": team["members"],
-            "total_cost": round(total_cost, 2),
-            "scored_cost": round(total_cost, 2),
-            "roles": roles_info,
+def team_summary(team: dict, records: dict) -> dict:
+    """One team in one game: cost and bullwhip ratio per role, and the weekly records."""
+    rows = {role: records.get(role, []) for role in ROLES}
+    ratios = bullwhip(rows)
+    roles = []
+    total_cost = 0.0
+    for role in ROLES:
+        cost = rows[role][-1]["cumulative_cost"] if rows[role] else 0.0
+        total_cost += cost
+        player_id = team["role_map"][role]
+        roles.append({
+            "role": role,
+            "player_id": player_id,
+            "player_name": state["players"][player_id]["name"],
+            "cost": round(cost, 2),
+            "bullwhip": ratios[role],
+            "rounds": rows[role],
         })
-    summaries.sort(key=lambda t: t["scored_cost"])
+    return {"id": team["id"], "name": team["name"], "members": team["members"],
+            "total_cost": round(total_cost, 2), "roles": roles}
+
+
+def get_teams_summary() -> list[dict]:
+    """The current game's teams, cheapest first (the ranking of this game)."""
+    summaries = [team_summary(team, state["rounds_data"].get(team["id"], {}))
+                 for team in state["teams"]]
+    summaries.sort(key=lambda t: t["total_cost"])
     return summaries
 
 
-def _add_costs(totals: dict, role_totals: dict, team_summaries: list[dict]) -> None:
-    for ts in team_summaries:
-        tid = ts["id"]
-        totals[tid] = totals.get(tid, 0.0) + ts["total_cost"]
-        roles = role_totals.setdefault(tid, {})
-        for r in ts.get("roles", []):
-            roles[r["role"]] = roles.get(r["role"], 0.0) + r["cost"]
+def completed_games() -> list[list[dict]]:
+    """The team summaries of every finished game in this session, oldest first."""
+    games = [entry["teams_summary"] for entry in state.get("game_history", [])]
+    if state["phase"] == "finished" and state["rounds_data"]:
+        games.append(get_teams_summary())
+    return games
 
 
-def get_cumulative_teams_summary() -> list[dict]:
-    """Leaderboard with costs summed across all games (archived and current)."""
-    team_cumulative: dict[str, float] = {}       # team_id -> total cost
-    team_role_cumulative: dict[str, dict] = {}   # team_id -> {role -> cost}
-    for entry in state.get("game_history", []):
-        _add_costs(team_cumulative, team_role_cumulative, entry.get("teams_summary", []))
-    current = get_teams_summary()
-    _add_costs(team_cumulative, team_role_cumulative, current)
+def player_standings() -> list[dict]:
+    """Every player's team costs over the finished games, best average per game first.
 
-    cumulative = []
-    for ts in current:
-        tid = ts["id"]
-        cum_roles = []
-        for r in ts["roles"]:
-            cum_cost = round(team_role_cumulative.get(tid, {}).get(r["role"], r["cost"]), 2)
-            cum_roles.append({**r, "cost": cum_cost, "scored_cost": cum_cost})
-        cum_total = round(team_cumulative.get(tid, ts["total_cost"]), 2)
-        cumulative.append({**ts, "total_cost": cum_total, "scored_cost": cum_total, "roles": cum_roles})
-    cumulative.sort(key=lambda t: t["scored_cost"])
-    return cumulative
+    A player's result in a game is their team's total cost. The average per game keeps
+    players comparable who played a different number of games (late joiners).
+    """
+    totals: dict[str, dict] = {}
+    for summaries in completed_games():
+        for team in summaries:
+            names = {r["player_id"]: r["player_name"] for r in team["roles"]}
+            for pid in team["members"]:
+                entry = totals.setdefault(pid, {"player_id": pid, "name": names.get(pid, ""),
+                                                "games": 0, "total_cost": 0.0})
+                entry["games"] += 1
+                entry["total_cost"] += team["total_cost"]
+    standings = [{**entry, "total_cost": round(entry["total_cost"], 2),
+                  "average_cost": round(entry["total_cost"] / entry["games"], 2)}
+                 for entry in totals.values()]
+    standings.sort(key=lambda e: (e["average_cost"], e["name"].lower()))
+    return standings
 
 
 def archive_current_game():
@@ -92,18 +92,20 @@ def archive_current_game():
     if "game_history" not in state:
         state["game_history"] = []
     game_num = len(state["game_history"]) + 1
-    summaries = get_teams_summary()
     state["game_history"].append({
         "game_num": game_num,
         "rounds_data": state["rounds_data"],
-        "teams_summary": summaries,
+        "teams_summary": get_teams_summary(),
         "total_rounds": state["settings"]["rounds"],
         "meta": state.get("game_meta"),
     })
 
 
-def compute_prizes(summaries: list[dict]) -> dict:
-    """Winners: best team and best individual player per role."""
+def compute_prizes(summaries: list[dict], individual: bool) -> dict:
+    """The winning team of one game and, if `individual`, the cheapest stage per role.
+
+    Per-role prizes need at least two teams; with one team every player would win one.
+    """
     prizes = {"best_team": None, "best_per_role": {}}
     if not summaries:
         return prizes
@@ -111,23 +113,16 @@ def compute_prizes(summaries: list[dict]) -> dict:
     prizes["best_team"] = {
         "team_id": best["id"],
         "team_name": best["name"],
-        "scored_cost": best["scored_cost"],
-        "player_names": [state["players"][pid]["name"] for pid in best["members"] if pid in state["players"]],
+        "total_cost": best["total_cost"],
+        # In role order, as the ranking lists them.
+        "player_names": list(dict.fromkeys(r["player_name"] for r in best["roles"])),
     }
+    if not individual or len(summaries) < 2:
+        return prizes
     for role in ROLES:
-        best_entry = None
-        for team in summaries:
-            for r in team["roles"]:
-                if r["role"] != role:
-                    continue
-                if best_entry is None or r["scored_cost"] < best_entry["scored_cost"]:
-                    best_entry = {
-                        "role": role,
-                        "player_id": r["player_id"],
-                        "player_name": r["player_name"],
-                        "team_name": team["name"],
-                        "scored_cost": r["scored_cost"],
-                    }
-        if best_entry:
-            prizes["best_per_role"][role] = best_entry
+        seats = [(r, team) for team in summaries for r in team["roles"] if r["role"] == role]
+        r, team = min(seats, key=lambda seat: seat[0]["cost"])
+        prizes["best_per_role"][role] = {"role": role, "player_id": r["player_id"],
+                                         "player_name": r["player_name"],
+                                         "team_name": team["name"], "cost": r["cost"]}
     return prizes

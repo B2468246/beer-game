@@ -10,7 +10,7 @@ import time
 
 import httpx2
 
-ROLES = ["Retailer", "Wholesaler", "Distributor", "Manufacturer"]
+ROLES = ["Retailer", "Wholesaler", "Distributor", "Factory"]
 DUMMY_KEY = "sk-ant-dummy-local-test"
 
 owner_tokens: dict[str, str] = {}    # session id -> owner token
@@ -138,7 +138,7 @@ def seat_of(body: dict) -> tuple[str, int]:
     """(role, week) of an agent request, read from its weekly message."""
     message = body["messages"][0]["content"]
     week, role = re.match(r"Week (\d+)\. You are the (\w+)\.", message).groups()
-    return ("Manufacturer" if role == "Factory" else role), int(week)
+    return role, int(week)
 
 
 def answer(order, reasoning: str = "Test answer.") -> str:

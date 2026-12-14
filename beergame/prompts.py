@@ -7,15 +7,13 @@ PROMPT_VERSION so games played with different prompts are not pooled.
 
 import re
 
-from .config import MAX_ORDER, ROLES
+from .config import FACTORY, FACTORY_PRODUCTION_WEEKS, MAX_ORDER, RETAILER, ROLES
 
 PROMPT_VERSION = "v2"
 
 DEFAULT_OBJECTIVE = "Minimize the total cost of the whole team (all four stages) over the game."
 
 HISTORY_WEEKS = 5
-
-FACTORY = ROLES[-1]
 
 # Structured output: reasoning comes first so the order follows from it. The
 # schema cannot bound the integer, so the order is clamped in code.
@@ -44,11 +42,6 @@ ROLE_TEXT = {
 _TAG = re.compile(r"</?\s*instructions\s*>", re.IGNORECASE)
 
 
-def display_role(role: str) -> str:
-    """The role name people read (the engine still calls the factory "Manufacturer")."""
-    return "Factory" if role == FACTORY else role
-
-
 def _weeks(n: int) -> str:
     return f"{n} week" if n == 1 else f"{n} weeks"
 
@@ -58,23 +51,20 @@ def _money(amount: float) -> str:
 
 
 def _supplier(role: str) -> str:
-    return display_role(ROLES[ROLES.index(role) + 1])
+    return ROLES[ROLES.index(role) + 1]
 
 
 def _customer(role: str) -> str:
-    return display_role(ROLES[ROLES.index(role) - 1])
+    return ROLES[ROLES.index(role) - 1]
 
 
 def delay_text(role: str, settings: dict) -> str:
     lead = settings["lead_time"]
     if role == FACTORY:
-        production = settings.get("factory_production_delay", 1)
-        if not production:
-            return (f"A production order you place this week is always produced in full and "
-                    f"reaches your stock {_weeks(lead)} later.")
+        weeks = FACTORY_PRODUCTION_WEEKS
         return (f"A production order you place this week is always produced in full. It spends "
-                f"{_weeks(production)} in production and then {_weeks(lead)} in transit, so it "
-                f"reaches your stock {_weeks(production + lead)} after you place it.")
+                f"{_weeks(weeks)} in production and then {_weeks(lead)} in transit, so it "
+                f"reaches your stock {_weeks(weeks + lead)} after you place it.")
     return (f"An order you place this week reaches your stock {_weeks(1 + lead)} later if your "
             f"supplier has enough stock: 1 week until your supplier ships it, then "
             f"{_weeks(lead)} in transit. If your supplier is short, it ships what it can now and "
@@ -110,13 +100,12 @@ def instructions_text(instructions: str) -> str:
 
 
 def system_prompt(role: str, settings: dict, instructions: str) -> str:
-    name = display_role(role)
     return "\n\n".join([
-        f"You are the {name} in a four-stage beer supply chain (the Beer Distribution Game). "
+        f"You are the {role} in a four-stage beer supply chain (the Beer Distribution Game). "
         "From the end customer to production the stages are: Retailer, Wholesaler, "
         "Distributor, Factory. Beer flows down the chain toward the customer; orders flow "
         "up toward the Factory.",
-        ROLE_TEXT[name],
+        ROLE_TEXT[role],
         "Each week:\n"
         "1. You receive the shipment that is due this week.\n"
         "2. You receive your customer's order and ship it, plus any backlog, as far as your "
@@ -135,10 +124,10 @@ def week_message(view: dict, history: list[dict]) -> str:
     """The weekly message: the seat's view after shipping and its last weeks."""
     role = view["role"]
     is_factory = role == FACTORY
-    incoming_label = ("Customer demand this week" if role == ROLES[0]
+    incoming_label = ("Customer demand this week" if role == RETAILER
                       else f"Order received from the {_customer(role)} this week")
     lines = [
-        f"Week {view['week']}. You are the {display_role(role)}.",
+        f"Week {view['week']}. You are the {role}.",
         "",
         f"Shipment received this week: {view['incoming_shipment']} units",
         f"{incoming_label}: {view['incoming_order']} units",

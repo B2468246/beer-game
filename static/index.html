@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Beer Game</title>
-<link rel="stylesheet" href="/static/css/style.css?v=32">
+<link rel="stylesheet" href="/static/css/style.css?v=34">
 </head>
 <body>
 
@@ -698,9 +698,9 @@
     <div class="card">
         <div class="flex justify-between items-center">
             <h2 id="overviewTitle">Session Overview</h2>
-            <button class="btn btn-outline btn-sm" onclick="backToSessionsList()">← All Sessions</button>
+            <button class="btn btn-outline btn-sm" onclick="backToResults()">&larr; Results</button>
         </div>
-        <p class="text-muted text-sm mt-8">Click a team to expand all rounds, all orders, and the AI reasoning.</p>
+        <p class="text-muted text-sm mt-8">Open a team to see every week, every order and, for AI seats, the reasoning.</p>
         <div id="overviewBody" class="mt-16"></div>
     </div>
 </div>
@@ -735,79 +735,97 @@
                 <div class="form-group mb-20">
                     <label style="font-weight:700;font-size:16px">Play Mode</label>
                     <div class="flex gap-12 mt-8">
-                        <button id="mode-ai" class="btn btn-primary" onclick="setPlayMode('ai')" style="flex:1">🤖 AI Agents</button>
-                        <button id="mode-human" class="btn btn-outline" onclick="setPlayMode('human')" style="flex:1">🧑 Human Players</button>
+                        <button id="mode-ai" class="btn btn-primary" onclick="setPlayMode('ai')" style="flex:1">AI agents</button>
+                        <button id="mode-human" class="btn btn-outline" onclick="setPlayMode('human')" style="flex:1">Humans</button>
                     </div>
-                    <div class="hint mt-4" id="playModeHint">AI agents decide orders based on strategies designed by students.</div>
+                    <div class="hint mt-4" id="playModeHint"></div>
                     <div class="hint mt-4 ai-usage"></div>
                 </div>
                 <div class="divider"></div>
                 <div class="settings-grid">
                     <div class="form-group">
-                        <label>Rounds per Game</label>
-                        <input type="number" id="set-rounds" value="20" min="5" max="100" onchange="updateSetting('rounds', this.value)">
-                        <div class="hint">How many weeks (rounds) each game lasts.</div>
+                        <label for="set-rounds">Weeks per game</label>
+                        <input type="number" id="set-rounds" value="36" min="1" onchange="updateSetting('rounds', this.value)">
+                        <div class="hint">Orders placed in the last weeks do not arrive before the end.</div>
                     </div>
                     <div class="form-group">
-                        <label>Total Games</label>
-                        <input type="number" id="set-total_games" value="10" min="1" max="50" onchange="updateSetting('total_games', this.value)">
-                        <div class="hint">How many games will be played in total per student.</div>
+                        <label for="set-total_games">Games per session</label>
+                        <input type="number" id="set-total_games" value="3" min="1" onchange="updateSetting('total_games', this.value)">
                     </div>
                     <div class="form-group">
-                        <label>Lead Time (weeks)</label>
-                        <input type="number" id="set-lead_time" value="2" min="1" max="5" onchange="updateSetting('lead_time', this.value)">
+                        <label for="set-warm_up_weeks">Warm-up weeks</label>
+                        <input type="number" id="set-warm_up_weeks" value="0" min="0" onchange="updateSetting('warm_up_weeks', this.value)">
+                        <div class="hint">Every order in these first weeks is fixed at the starting flow.</div>
                     </div>
                     <div class="form-group">
-                        <label>Initial Inventory</label>
+                        <label for="set-lead_time">Shipping delay (weeks)</label>
+                        <input type="number" id="set-lead_time" value="2" min="1" max="4" onchange="updateSetting('lead_time', this.value)">
+                        <div class="hint">An order arrives this many weeks plus one after it is placed.</div>
+                    </div>
+                    <div class="form-group">
+                        <label for="set-initial_inventory">Starting inventory</label>
                         <input type="number" id="set-initial_inventory" value="12" min="0" onchange="updateSetting('initial_inventory', this.value)">
                     </div>
                     <div class="form-group">
-                        <label>Initial Pipeline</label>
+                        <label for="set-initial_pipeline">Starting flow (units per week)</label>
                         <input type="number" id="set-initial_pipeline" value="4" min="0" onchange="updateSetting('initial_pipeline', this.value)">
+                        <div class="hint">In every shipping and production slot, and every stage's first order.</div>
                     </div>
                     <div class="form-group">
-                        <label>Holding Cost (EUR/unit)</label>
+                        <label for="set-holding_cost">Holding cost ($ per unit and week)</label>
                         <input type="number" id="set-holding_cost" value="0.50" step="0.1" min="0" onchange="updateSetting('holding_cost', this.value)">
                     </div>
                     <div class="form-group">
-                        <label>Backlog Cost (EUR/unit)</label>
+                        <label for="set-backlog_cost">Backlog cost ($ per unit and week)</label>
                         <input type="number" id="set-backlog_cost" value="1.00" step="0.1" min="0" onchange="updateSetting('backlog_cost', this.value)">
                     </div>
                 </div>
+                <div class="form-group mt-8">
+                    <label class="checkbox-label"><input type="checkbox" id="set-show_total_weeks" onchange="updateSetting('show_total_weeks', this.checked)"> Show the number of weeks to players and AI agents</label>
+                    <div class="hint">Off by default, as in Sterman's experiments, so nobody plays for the end of the game.</div>
+                </div>
+                <div class="form-group">
+                    <label class="checkbox-label"><input type="checkbox" id="set-individual_prizes" onchange="updateSetting('individual_prizes', this.checked)"> Individual prizes (lowest cost per role)</label>
+                    <div class="hint">The game is scored by team; individual prizes reward a stage's own cost.</div>
+                </div>
                 <div class="divider"></div>
                 <div class="form-group">
-                    <label>Demand Pattern</label>
+                    <label for="set-demand_type">Customer demand</label>
                     <select id="set-demand_type" onchange="updateDemandType(this.value)">
-                        <option value="step">Step-Up</option>
-                        <option value="step_variance">Variance</option>
+                        <option value="step">Step (classic)</option>
+                        <option value="normal">Random demand (normal)</option>
                     </select>
                 </div>
                 <div id="demand-step-opts">
                     <div class="settings-grid">
                         <div class="form-group">
-                            <label>Demand before step</label>
+                            <label for="set-step_demand_before">Demand before the step</label>
                             <input type="number" id="set-step_demand_before" value="4" min="0" onchange="updateSetting('step_demand_before', this.value)">
                         </div>
                         <div class="form-group">
-                            <label>Demand after step</label>
+                            <label for="set-step_demand_after">Demand from the step on</label>
                             <input type="number" id="set-step_demand_after" value="8" min="0" onchange="updateSetting('step_demand_after', this.value)">
                         </div>
                         <div class="form-group">
-                            <label>Step at round</label>
-                            <input type="number" id="set-step_round" value="5" min="2" onchange="updateSetting('step_round', this.value)">
+                            <label for="set-step_round">Week of the step</label>
+                            <input type="number" id="set-step_round" value="5" min="1" onchange="updateSetting('step_round', this.value)">
                         </div>
                     </div>
                 </div>
-                <div id="demand-variance-opts" style="display:none">
+                <div id="demand-normal-opts" style="display:none">
                     <div class="settings-grid">
                         <div class="form-group">
-                            <label>Mean Demand</label>
-                            <input type="number" id="set-variance_mean" value="4" min="0" onchange="updateSetting('step_demand_before', this.value)">
+                            <label for="set-demand_mean">Mean demand</label>
+                            <input type="number" id="set-demand_mean" value="4" min="0" step="0.5" onchange="updateSetting('demand_mean', this.value)">
                         </div>
                         <div class="form-group">
-                            <label>Std. Deviation</label>
+                            <label for="set-demand_std">Standard deviation</label>
                             <input type="number" id="set-demand_std" value="2" min="0" step="0.5" onchange="updateSetting('demand_std', this.value)">
-                            <div class="hint">Random noise around mean demand each round.</div>
+                        </div>
+                        <div class="form-group">
+                            <label for="set-demand_seed">Random seed</label>
+                            <input type="number" id="set-demand_seed" value="1" min="0" onchange="updateSetting('demand_seed', this.value)">
+                            <div class="hint">The same seed gives the same demand in every game.</div>
                         </div>
                     </div>
                 </div>
@@ -841,9 +859,9 @@
     </div>
     <div class="card">
         <div class="flex justify-between items-center mb-12">
-            <h2>Leaderboard</h2>
+            <h2>Ranking by team cost</h2>
             <div>
-                <span class="progress-text" id="roundProgress">Round 0 / 20</span>
+                <span class="progress-text" id="roundProgress"></span>
             </div>
         </div>
         <div class="progress-bar"><div class="fill" id="roundBar" style="width:0%"></div></div>
@@ -854,30 +872,34 @@
 
 <!-- Results Screen (professor) -->
 <div class="screen" id="screen-prof-results">
-    <div class="card" id="profPrizesCard" style="display:none">
-        <h2>&#127942; Prizes</h2>
-        <p class="text-muted text-sm mb-8" id="profPrizesCumNote" style="display:none">Cumulative across all games played</p>
-        <div id="profPrizes" class="mt-12"></div>
-    </div>
     <div class="card">
-        <h2>Final Results <span class="text-muted text-sm" id="profLeaderboardNote" style="font-weight:400"></span></h2>
+        <h2>Ranking by team cost <span class="text-muted text-sm" id="profLeaderboardNote" style="font-weight:400"></span></h2>
         <div id="finalLeaderboard" class="mt-12"></div>
     </div>
-    <div class="card mt-16" id="profThisGameCard" style="display:none">
-        <h2>🎯 This Game's Performance <span class="text-muted text-sm" style="font-weight:400" id="profThisGameLabel"></span></h2>
-        <div id="profThisGameBody"></div>
+    <div class="card mt-16" id="profPrizesCard" style="display:none">
+        <h2>Prizes</h2>
+        <div id="profPrizes" class="mt-12"></div>
     </div>
     <div class="card mt-16" id="profBullwhipCard" style="display:none">
-        <h2>📊 Bullwhip Effect</h2>
-        <p class="text-muted text-sm mb-12">Ratio of order variance to demand variance per role. Higher = more amplification.</p>
+        <h2>Bullwhip effect</h2>
+        <p class="text-muted text-sm mb-12">Variance of each stage's orders divided by the variance of customer demand over the game. 1 means no amplification; n/a when customer demand did not vary.</p>
         <div id="profBullwhipBody"></div>
     </div>
-    <div class="flex gap-16 mt-20">
-        <button class="btn btn-primary" onclick="restartGame()">Restart (Same Teams)</button>
-        <button class="btn btn-outline" onclick="newGame()">New Game (Reshuffle)</button>
-        <button class="btn btn-outline" onclick="exportCsv()">Export CSV</button>
+    <div class="card mt-16" id="profStandingsCard" style="display:none">
+        <h2>Standings across games</h2>
+        <p class="text-muted text-sm mb-12">Each player's team cost in every game played, ranked by the average per game (teams may change between games).</p>
+        <div id="profStandingsBody"></div>
     </div>
-    <p class="hint mt-12 ai-usage"></p>
+    <div class="card mt-16">
+        <div class="flex gap-16" style="flex-wrap:wrap">
+            <button class="btn btn-primary" onclick="restartGame()">Play again (same teams)</button>
+            <button class="btn btn-outline" onclick="newGame()">New game (new teams)</button>
+            <button class="btn btn-outline" onclick="showSessionOverview()">Week-by-week details</button>
+            <button class="btn btn-outline" onclick="exportCsv()">Export CSV</button>
+            <button class="btn btn-outline" onclick="backToSessions()">All sessions</button>
+        </div>
+        <p class="hint mt-12 ai-usage"></p>
+    </div>
 </div>
 
 <!-- ════════════════════════════════════════════════════════════
@@ -946,6 +968,18 @@
 <div class="screen" id="screen-student-playing">
     <!-- Role tabs for dual-role players -->
     <div class="tabs" id="roleTabs" style="display:none"></div>
+
+    <!-- Order form for human seats, above the board so it is visible without scrolling -->
+    <div id="humanOrderPanel" class="card mb-12" style="display:none;border:2px solid var(--accent);background:var(--card)">
+        <div class="flex justify-between items-center mb-12">
+            <h2 id="humanOrderTitle" style="margin:0">Place your order</h2>
+            <button class="btn btn-primary btn-lg" id="humanOrderSubmitBtn" onclick="submitHumanOrders()">Submit order</button>
+        </div>
+        <div id="humanOrderForms"></div>
+        <div id="humanOrderWaiting" style="display:none" class="text-muted text-center mt-12">
+            <p>Order placed. Waiting for the other players <span id="humanOrderProgress"></span></p>
+        </div>
+    </div>
 
     <!-- Game Board — 16:9 SVG canvas -->
     <div class="game-board" id="gameBoard">
@@ -1444,7 +1478,7 @@
       </g>
 
       <!-- FACTORY (bottom-right, 1420,780) -->
-      <g id="building-Manufacturer" transform="translate(1420,780)" filter="url(#softShadow)">
+      <g id="building-Factory" transform="translate(1420,780)" filter="url(#softShadow)">
         <ellipse cx="0" cy="92" rx="120" ry="10" fill="#000" opacity="0.18"/>
         <polygon points="-96,6 -96,88 -82,96 -82,0" fill="#8F619A"/>
         <rect x="-96" y="0" width="192" height="92" rx="4" fill="url(#factoryWall)" stroke="#4A148C" stroke-width="2.2"/>
@@ -1485,7 +1519,7 @@
         <rect x="-22" y="44" width="44" height="48" rx="2" fill="#4A148C"/>
         <rect x="-18" y="48" width="36" height="36" fill="#C99BD0"/>
         <line x1="0"  y1="48" x2="0" y2="84" stroke="#4A148C" stroke-width="1.6"/>
-        <text class="station-label" id="label-Manufacturer" x="0" y="118">Factory</text>
+        <text class="station-label" id="label-Factory" x="0" y="118">Factory</text>
       </g>
 
       <!-- CUSTOMER -->
@@ -1508,42 +1542,19 @@
     </svg>
     </div>
 
-    <!-- Human Order Input (inline, below simulation) -->
-    <div id="humanOrderPanel" class="card mt-16" style="display:none;border:2px solid var(--accent);background:var(--card)">
-        <div class="flex justify-between items-center mb-12">
-            <h2 id="humanOrderTitle" style="margin:0">Round 1 — Place Your Orders</h2>
-            <button class="btn btn-primary btn-lg" id="humanOrderSubmitBtn" onclick="submitHumanOrders()">Submit Orders</button>
-        </div>
-        <div id="humanOrderForms"></div>
-        <div id="humanOrderWaiting" style="display:none" class="text-muted text-center mt-12">
-            <p>Waiting for other players... <span id="humanOrderProgress"></span></p>
-        </div>
-    </div>
-
-    <!-- Round progress (hidden, kept for JS refs) -->
+    <!-- Week progress (hidden, kept for JS refs) -->
     <div style="display:none">
         <h2 id="studentRoleTitle">Your Role</h2>
-        <span id="studentRoundProgress">Round 0 / 20</span>
+        <span id="studentRoundProgress"></span>
         <div class="progress-bar"><div class="fill" id="studentRoundBar" style="width:0%"></div></div>
     </div>
 
-    <!-- Round history table -->
+    <!-- Weekly history of the active role -->
     <div class="card mt-16">
-        <h2>Round History</h2>
+        <h2>Your weeks</h2>
         <div style="overflow-x:auto;max-height:300px">
             <table class="data-table" id="roundTable">
-                <thead>
-                    <tr>
-                        <th>Wk</th>
-                        <th>Demand</th>
-                        <th>Stock</th>
-                        <th>Backlog</th>
-                        <th>Pipeline</th>
-                        <th>Order</th>
-                        <th>Cost</th>
-                        <th></th>
-                    </tr>
-                </thead>
+                <thead id="roundTableHead"></thead>
                 <tbody id="roundTableBody"></tbody>
             </table>
         </div>
@@ -1552,24 +1563,24 @@
     <!-- Charts -->
     <div class="charts-row mt-16">
         <div class="chart-container">
-            <h3>Orders vs Demand</h3>
+            <h3>Your orders and the orders you received</h3>
             <canvas id="chartOrdersDemand" class="chart-canvas"></canvas>
             <div class="chart-legend">
-                <div class="chart-legend-item"><div class="chart-legend-dot" style="background:#E67E22"></div> Your Orders</div>
-                <div class="chart-legend-item"><div class="chart-legend-dot" style="background:#7F8C8D"></div> Demand</div>
+                <div class="chart-legend-item"><div class="chart-legend-dot" style="background:#E67E22"></div> Your orders</div>
+                <div class="chart-legend-item"><div class="chart-legend-dot" style="background:#7F8C8D"></div> <span id="chartOrdersDemandLabel">Incoming order</span></div>
             </div>
         </div>
         <div class="chart-container">
-            <h3>Inventory & Backlog</h3>
+            <h3>On hand and backlog</h3>
             <canvas id="chartInventory" class="chart-canvas"></canvas>
             <div class="chart-legend">
-                <div class="chart-legend-item"><div class="chart-legend-dot" style="background:#27AE60"></div> Inventory</div>
+                <div class="chart-legend-item"><div class="chart-legend-dot" style="background:#27AE60"></div> On hand</div>
                 <div class="chart-legend-item"><div class="chart-legend-dot" style="background:#E74C3C"></div> Backlog</div>
             </div>
         </div>
     </div>
     <div class="chart-container mt-16">
-        <h3>Your Cumulative Cost</h3>
+        <h3>Your cost so far</h3>
         <canvas id="chartCost" class="chart-canvas" style="height:160px"></canvas>
     </div>
 
@@ -1577,60 +1588,57 @@
         <p>The game is paused. Please wait for your instructor.</p>
     </div>
 
-    <!-- Computing-round placeholder (visible while AI processes a round) -->
+    <!-- Shown while a week is being played -->
     <div class="card mt-16" id="roundProcessingNote" style="display:none;text-align:center">
         <div class="boot-spinner" style="margin: 0 auto 10px"></div>
-        <h3>Round in progress…</h3>
-        <p class="text-muted">The team summary will reappear once this round finishes.</p>
+        <h3 id="roundProcessingTitle">Week in progress</h3>
+        <p class="text-muted" id="roundProcessingText"></p>
     </div>
 </div>
 
 <!-- Student Results -->
 <div class="screen" id="screen-student-results">
     <div class="card" style="text-align:center">
-        <h2>Game Over!</h2>
+        <h2>Game over</h2>
         <div id="studentFinalRank" class="mt-12"></div>
         <p class="text-muted mt-12">Your instructor decides whether you play another game.</p>
     </div>
-    <div class="card mt-16" id="studentPrizesCard" style="display:none">
-        <h2>&#127942; Prizes</h2>
-        <p class="text-muted text-sm mb-8" id="studentPrizesCumNote" style="display:none">Cumulative across all games played</p>
-        <div id="studentPrizes" class="mt-12"></div>
-    </div>
     <div class="card mt-16">
-        <h2>Class Leaderboard <span class="text-muted text-sm" id="studentLeaderboardNote" style="font-weight:400"></span></h2>
+        <h2>Ranking by team cost <span class="text-muted text-sm" id="studentLeaderboardNote" style="font-weight:400"></span></h2>
         <div id="studentLeaderboard"></div>
     </div>
-
-    <!-- This Game's Performance (per team) -->
-    <div class="card mt-16" id="studentThisGameCard" style="display:none">
-        <h2>🎯 This Game's Performance <span class="text-muted text-sm" style="font-weight:400" id="studentThisGameLabel"></span></h2>
-        <div id="studentThisGameBody"></div>
+    <div class="card mt-16" id="studentPrizesCard" style="display:none">
+        <h2>Prizes</h2>
+        <div id="studentPrizes" class="mt-12"></div>
     </div>
-
     <div class="card mt-16" id="studentBullwhipCard" style="display:none">
-        <h2>📊 Bullwhip Effect</h2>
-        <p class="text-muted text-sm mb-12">Ratio of order variance to demand variance. Higher = more amplification along the supply chain.</p>
+        <h2>Bullwhip effect in your team</h2>
+        <p class="text-muted text-sm mb-12">Variance of each stage's orders divided by the variance of customer demand over the game. 1 means no amplification; n/a when customer demand did not vary.</p>
         <div id="studentBullwhipBody"></div>
     </div>
+    <div class="card mt-16" id="studentStandingsCard" style="display:none">
+        <h2>Standings across games</h2>
+        <p class="text-muted text-sm mb-12">Each player's team cost in every game played, ranked by the average per game.</p>
+        <div id="studentStandingsBody"></div>
+    </div>
 
-    <!-- Collapsible Team Summary (round-by-round) -->
+    <!-- Collapsible team summary (week by week) -->
     <div class="card mt-16" id="studentTeamSummaryCard">
         <div class="flex justify-between items-center" style="cursor:pointer" onclick="toggleStudentTeamSummary()">
-            <h2>&#128202; Team Summary</h2>
+            <h2>Your team, week by week</h2>
             <span id="studentTeamSummaryToggle" style="font-size:22px;color:var(--text-muted)">&#9656;</span>
         </div>
-        <p class="text-muted text-sm mt-8">Click to expand. Full team trajectory, charts and bullwhip analysis for every game played.</p>
+        <p class="text-muted text-sm mt-8">Open a game to see the orders of every stage, the costs and every week.</p>
         <div id="studentTeamSummaryBody" style="display:none" class="mt-12"></div>
     </div>
 
     <!-- Collapsible AI reasoning archive -->
     <div class="card mt-16" id="reasoningArchiveCard">
         <div class="flex justify-between items-center" style="cursor:pointer" onclick="toggleReasoningArchive()">
-            <h2>&#129504; AI Reasoning Archive</h2>
+            <h2>What the AI agents said</h2>
             <span id="reasoningArchiveToggle" style="font-size:22px;color:var(--text-muted)">&#9656;</span>
         </div>
-        <p class="text-muted text-sm mt-8">Click to expand. Every round can be opened individually to see what each agent said.</p>
+        <p class="text-muted text-sm mt-8">Open a game to read each agent's reasoning, week by week.</p>
         <div id="reasoningArchiveBody" style="display:none" class="mt-12"></div>
     </div>
 </div>
@@ -1638,24 +1646,24 @@
 <!-- Game-Over Peek modal: shown briefly before throwing student to results -->
 <div class="modal-backdrop" id="gameOverPeekModal" style="display:none">
     <div class="modal-card" style="max-width:720px">
-        <h2>&#127937; Game Over — your team's result</h2>
+        <h2>Game over: your team's result</h2>
         <div id="gameOverPeekBody" class="mt-12"></div>
         <div class="flex gap-12 mt-16" style="justify-content:flex-end">
-            <button class="btn btn-primary" onclick="dismissGameOverPeek()">See Full Results &rarr;</button>
+            <button class="btn btn-primary" onclick="dismissGameOverPeek()">See the results &rarr;</button>
         </div>
     </div>
 </div>
 
 
-<script src="/static/js/core.js?v=32"></script>
-<script src="/static/js/ws.js?v=32"></script>
-<script src="/static/js/sessions.js?v=32"></script>
-<script src="/static/js/lobby.js?v=32"></script>
-<script src="/static/js/results.js?v=32"></script>
-<script src="/static/js/team-summary.js?v=32"></script>
-<script src="/static/js/student.js?v=32"></script>
-<script src="/static/js/board.js?v=32"></script>
-<script src="/static/js/charts.js?v=32"></script>
-<script src="/static/js/main.js?v=32"></script>
+<script src="/static/js/core.js?v=34"></script>
+<script src="/static/js/ws.js?v=34"></script>
+<script src="/static/js/sessions.js?v=34"></script>
+<script src="/static/js/lobby.js?v=34"></script>
+<script src="/static/js/results.js?v=34"></script>
+<script src="/static/js/team-summary.js?v=34"></script>
+<script src="/static/js/student.js?v=34"></script>
+<script src="/static/js/board.js?v=34"></script>
+<script src="/static/js/charts.js?v=34"></script>
+<script src="/static/js/main.js?v=34"></script>
 </body>
 </html>

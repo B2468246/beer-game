@@ -23,7 +23,9 @@ function initLobbyFromState(s) {
 function applySettings(settings) {
     for (const [k, v] of Object.entries(settings)) {
         const el = document.getElementById(`set-${k}`);
-        if (el) el.value = v;
+        if (!el) continue;
+        if (el.type === 'checkbox') el.checked = v;
+        else el.value = v;
     }
     showDemandOptions(settings.demand_type);
     setPlayMode(settings.play_mode, true);
@@ -75,17 +77,20 @@ function setPlayMode(mode, fromServer) {
     if (humanBtn) humanBtn.className = mode === 'human' ? 'btn btn-primary' : 'btn btn-outline';
     if (hint) {
         hint.textContent = !aiAvailable ? APP.ai.reason
-            : mode === 'ai' ? 'AI agents decide orders based on strategies designed by students.'
-            : 'Students manually enter order quantities each round.';
+            : mode === 'ai' ? 'Students write instructions for AI agents; the agents place every order.'
+            : 'Students place every order themselves, week by week.';
     }
     if (!fromServer) updateSetting('play_mode', mode);
 }
 
 // The server checks every value; a refused one is reset to the server's setting.
+const WHOLE_NUMBER_SETTINGS = ['rounds', 'total_games', 'warm_up_weeks', 'lead_time', 'initial_inventory',
+    'initial_pipeline', 'step_demand_before', 'step_demand_after', 'step_round', 'demand_seed'];
+const NUMBER_SETTINGS = ['holding_cost', 'backlog_cost', 'demand_mean', 'demand_std'];
+
 async function updateSetting(key, value) {
-    const v = ['rounds','lead_time','initial_inventory','initial_pipeline','step_demand_before',
-               'step_demand_after','step_round','total_games'].includes(key) ? parseInt(value) :
-              ['holding_cost','backlog_cost','demand_std'].includes(key) ? parseFloat(value) : value;
+    const v = WHOLE_NUMBER_SETTINGS.includes(key) ? parseInt(value, 10)
+        : NUMBER_SETTINGS.includes(key) ? parseFloat(value) : value;
     const r = await api('/api/settings', { [key]: v });
     if (r.error) {
         alert(r.error);
@@ -97,7 +102,7 @@ async function updateSetting(key, value) {
 function showDemandOptions(val) {
     document.getElementById('set-demand_type').value = val;
     document.getElementById('demand-step-opts').style.display = val === 'step' ? '' : 'none';
-    document.getElementById('demand-variance-opts').style.display = val === 'step_variance' ? '' : 'none';
+    document.getElementById('demand-normal-opts').style.display = val === 'normal' ? '' : 'none';
 }
 
 function updateDemandType(val) {

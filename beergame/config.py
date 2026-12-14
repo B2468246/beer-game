@@ -2,7 +2,14 @@
 
 import os
 
-ROLES = ["Retailer", "Wholesaler", "Distributor", "Manufacturer"]
+ROLES = ["Retailer", "Wholesaler", "Distributor", "Factory"]
+RETAILER = ROLES[0]
+FACTORY = ROLES[-1]
+
+# The factory's orders spend this many weeks in production before they enter the
+# shipping pipeline, so a factory order arrives lead_time + 1 weeks later, like
+# every other stage's order (1 week until the supplier ships, then lead_time weeks).
+FACTORY_PRODUCTION_WEEKS = 1
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC_DIR = os.path.join(ROOT_DIR, "static")
@@ -38,28 +45,29 @@ def env_float(name: str, default: float | None) -> float | None:
 
 def default_settings() -> dict:
     return {
-        "rounds": 10,
-        "lead_time": 2,
-        # The Manufacturer's orders spend this many extra weeks in PRODUCTION before they
-        # enter the (lead_time-week) shipping pipeline, so the factory's goods take
-        # lead_time + factory_production_delay weeks total. =1 matches the canonical Beer
-        # Game; =0 treats the factory like a normal stage, which makes that role
-        # systematically too cheap.
-        "factory_production_delay": 1,
-        # None = show the factory's real incoming shipment. A number replaces only the
-        # displayed and recorded value; the mechanics always use the real value.
-        "factory_incoming_placeholder": None,
-        "initial_inventory": 12,
-        "initial_pipeline": 4,
-        "holding_cost": 0.50,
-        "backlog_cost": 1.00,
-        "demand_type": "step",       # "step" or "step_variance"
-        "step_demand_before": 4,
-        "step_demand_after": 8,
-        "step_round": 5,
-        "demand_std": 2,
+        "rounds": 36,
         "total_games": 3,
         "play_mode": "ai",           # "ai" or "human"
         # Players and agents are told the number of weeks only if this is on.
         "show_total_weeks": False,
+        # Weeks at the start in which every stage orders initial_pipeline units.
+        "warm_up_weeks": 0,
+        "lead_time": 2,
+        # Every shipping slot starts with this many units; it is also the first order
+        # every stage has placed (the initial order slip) and the warm-up order.
+        "initial_pipeline": 4,
+        "initial_inventory": 12,
+        "holding_cost": 0.50,
+        "backlog_cost": 1.00,
+        "demand_type": "step",       # "step" or "normal"
+        "step_demand_before": 4,
+        "step_demand_after": 8,
+        "step_round": 5,
+        # "normal": every week's demand is drawn from a normal distribution, rounded and
+        # never negative. The same seed gives the same demand in every game.
+        "demand_mean": 4,
+        "demand_std": 2,
+        "demand_seed": 1,
+        # Prizes for the cheapest stage per role across teams (the game is scored by team).
+        "individual_prizes": False,
     }

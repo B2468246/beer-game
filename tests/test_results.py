@@ -1,0 +1,161 @@
+"""Results: ranking per game by team cost, standings across games by player, prizes."""
+
+import pytest
+
+from beergame.config import ROLES
+from beergame.results import compute_prizes, player_standings
+from beergame.store import bound_session, make_empty_session, sessions
+from support import (create_session, get_state, instructor_post, join_players, start,
+                     submit_week, wait_for_state)
+
+
+def play_human_weeks(client, sid, weeks, order=4):
+    """Start and play every team of a human game with constant orders to the end."""
+    teams = start(client, sid)["teams"]
+    for week in range(1, weeks + 1):
+        for team in teams:
+            submit_week(client, sid, team, week, {(role, week): order for role in ROLES})
+    return wait_for_state(client, sid, lambda s: s["phase"] == "finished"), teams
+
+
+def test_results_report_bullwhip_per_stage_against_customer_demand(client):
+    sid = create_session(client, rounds=6, play_mode="human")   # demand 4 x4, then 8
+    join_players(client, sid, 4)
+    final, _ = play_human_weeks(client, sid, 6, order=6)
+
+    (team,) = final["teams_summary"]
+    # Orders are constant, customer demand is not: no amplification at any stage.
+    assert {r["role"]: r["bullwhip"] for r in team["roles"]} == {role: 0.0 for role in ROLES}
+
+
+def test_bullwhip_is_not_available_when_customer_demand_is_constant(client):
+    sid = create_session(client, rounds=3, play_mode="human", step_demand_after=4)
+    join_players(client, sid, 4)
+    final, _ = play_human_weeks(client, sid, 3)
+
+    (team,) = final["teams_summary"]
+    assert {r["role"]: r["bullwhip"] for r in team["roles"]} == {role: None for role in ROLES}
+
+
+def test_standings_follow_players_not_team_labels_across_reshuffles(client):
+    """M5: game 1 has 4 players, game 2 adds 4 more and reshuffles into two teams."""
+    sid = create_session(client, rounds=1, play_mode="human")
+    first = join_players(client, sid, 4, prefix="First")
+    play_human_weeks(client, sid, 1)
+    assert instructor_post(client, sid, "/api/new-game").status_code == 200
+    later = join_players(client, sid, 4, prefix="Later")
+    final, _ = play_human_weeks(client, sid, 1)
+
+    standings = {s["player_id"]: s for s in final["standings"]}
+    assert set(standings) == set(first + later)
+    team_cost = 4 * 6.0   # week 1: 12 on hand at $0.50 at every stage
+    for pid in first:
+        assert (standings[pid]["games"], standings[pid]["total_cost"]) == (2, 2 * team_cost)
+    for pid in later:
+        assert (standings[pid]["games"], standings[pid]["total_cost"]) == (1, team_cost)
+    assert {s["average_cost"] for s in final["standings"]} == {team_cost}
+
+
+def test_play_again_in_human_mode_begins_the_next_game_with_the_same_teams(client):
+    sid = create_session(client, rounds=1, play_mode="human")
+    join_players(client, sid, 4)
+    _, (team,) = play_human_weeks(client, sid, 1)
+
+    response = instructor_post(client, sid, "/api/restart")
+    assert response.json() == {"status": "running"}
+    submit_week(client, sid, team, 1, {(role, 1): 4 for role in ROLES})
+    final = wait_for_state(client, sid, lambda s: s["phase"] == "finished")
+
+    assert final["game_num"] == 2
+    assert {s["games"] for s in final["standings"]} == {2}
+
+
+def test_students_see_standings_and_prizes_only_after_the_game(client):
+    sid = create_session(client, rounds=1, play_mode="human")
+    (me, *_) = join_players(client, sid, 4)
+    teams = start(client, sid)["teams"]
+    wait_for_state(client, sid, lambda s: s["open_week"] is not None)
+
+    playing = get_state(client, sid, player_id=me)
+    assert playing["standings"] == [] and playing["prizes"] is None
+
+    submit_week(client, sid, teams[0], 1, {(role, 1): 4 for role in ROLES})
+    wait_for_state(client, sid, lambda s: s["phase"] == "finished")
+    finished = get_state(client, sid, player_id=me)
+    assert len(finished["standings"]) == 4
+    assert finished["prizes"]["best_team"]["team_id"] == teams[0]["id"]
+
+
+# ── Unit tests on a session built by hand ────────────────────────────────────
+
+def summary(team_id: str, members: dict, role_costs: dict) -> dict:
+    """A team summary as results.team_summary builds it. members: {player_id: name}."""
+    names = list(members.items())
+    roles = [{"role": role, "player_id": names[i % len(names)][0],
+              "player_name": names[i % len(names)][1], "cost": role_costs[role],
+              "bullwhip": None, "rounds": []}
+             for i, role in enumerate(ROLES)]
+    return {"id": team_id, "name": team_id.replace("_", " ").title(), "members": list(members),
+            "total_cost": sum(role_costs.values()), "roles": roles}
+
+
+@pytest.fixture
+def hand_made_session():
+    """A bound session with players a-h and the given archived games."""
+    def make(games: list[list[dict]], individual_prizes: bool = False):
+        snap = make_empty_session("handmade")
+        snap["players"] = {pid: {"name": pid.upper()} for pid in "abcdefgh"}
+        snap["settings"]["individual_prizes"] = individual_prizes
+        snap["game_history"] = [{"game_num": i + 1, "teams_summary": g, "rounds_data": {}}
+                                for i, g in enumerate(games)]
+        sessions["handmade"] = snap
+        return bound_session("handmade")
+    return make
+
+
+def costs(retailer, wholesaler, distributor, factory) -> dict:
+    return dict(zip(ROLES, (retailer, wholesaler, distributor, factory)))
+
+
+GAME_1 = [summary("team_1", {"a": "A", "b": "B"}, costs(10, 10, 10, 10)),     # 40
+          summary("team_2", {"c": "C", "d": "D"}, costs(30, 30, 30, 30))]     # 120
+GAME_2 = [summary("team_1", {"c": "C", "e": "E"}, costs(5, 5, 5, 5)),         # 20
+          summary("team_2", {"a": "A", "d": "D"}, costs(50, 50, 50, 50))]     # 200
+
+
+def test_standings_rank_players_by_average_team_cost(hand_made_session):
+    with hand_made_session([GAME_1, GAME_2]):
+        standings = player_standings()
+
+    # A: 40 + 200, B: 40, C: 120 + 20, D: 120 + 200, E: 20 (team costs per game)
+    assert [(s["name"], s["games"], s["total_cost"], s["average_cost"]) for s in standings] == [
+        ("E", 1, 20, 20), ("B", 1, 40, 40), ("C", 2, 140, 70), ("A", 2, 240, 120),
+        ("D", 2, 320, 160)]
+
+
+def test_prizes_name_the_winning_team_and_no_individuals_by_default(hand_made_session):
+    with hand_made_session([]):
+        prizes = compute_prizes(GAME_2, individual=False)
+
+    assert prizes["best_team"] == {"team_id": "team_1", "team_name": "Team 1",
+                                   "total_cost": 20, "player_names": ["C", "E"]}
+    assert prizes["best_per_role"] == {}
+
+
+def test_individual_prizes_need_the_setting_and_two_teams(hand_made_session):
+    with hand_made_session([]):
+        with_two = compute_prizes(GAME_1, individual=True)
+        with_one = compute_prizes(GAME_1[:1], individual=True)
+
+    assert {role: p["team_name"] for role, p in with_two["best_per_role"].items()} == {
+        role: "Team 1" for role in ROLES}
+    assert with_one["best_per_role"] == {}
+
+
+def test_the_instructor_sees_this_games_prizes_with_the_session_setting(client):
+    sid = create_session(client, rounds=1, play_mode="human", individual_prizes=True)
+    join_players(client, sid, 8)
+    final, teams = play_human_weeks(client, sid, 1)
+
+    assert final["prizes"]["best_team"]["team_id"] == final["teams_summary"][0]["id"]
+    assert set(final["prizes"]["best_per_role"]) == set(ROLES)

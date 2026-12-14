@@ -444,6 +444,8 @@ async def submit_order(body: dict, player_id: str = Depends(player)):
     if week is None:
         return conflict("No week is open for orders right now.")
     team = _team_for_seat(player_id, body.get("role"))
+    if not game.awaits_order(team["id"], body["role"]):
+        return conflict("This seat does not take an order this week.")
     order = limits.parse_order(body.get("order"))
     submitted_week = body.get("round")
     if isinstance(submitted_week, bool) or submitted_week != week:
@@ -463,7 +465,7 @@ def _reset_player_strategies(player_state: dict) -> None:
 
 @app.post("/api/restart", dependencies=[Depends(instructor)])
 async def restart_game():
-    """Same teams, back to the design phase."""
+    """Same teams again: back to the design phase, or straight into play in human mode."""
     refusal = cannot_reset("restart")
     if refusal:
         return refusal
@@ -477,6 +479,12 @@ async def restart_game():
         _reset_player_strategies(p)
     save_state()
     await broadcast({"type": "game_restarted", "teams": teams_overview()})
+    if state["settings"]["play_mode"] == "human":
+        # Nobody writes instructions in human mode, so the next game begins at once.
+        refusal = await game.begin_game()
+        if refusal:
+            return conflict(refusal)
+        return {"status": "running"}
     return {"status": "designing"}
 
 

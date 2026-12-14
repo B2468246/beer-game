@@ -19,7 +19,7 @@ RECORDED_COSTS = {
     "Retailer": 288.5,
     "Wholesaler": 710.0,
     "Distributor": 466.5,
-    "Manufacturer": 1157.5,
+    "Factory": 1157.5,
 }
 RECORDED_CHAIN_COST = 2622.5
 
