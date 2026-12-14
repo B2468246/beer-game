@@ -407,11 +407,15 @@ the game ended (`complete`, `ended`, `crashed`, `server_restart`).
 
 The CSV export (`GET /api/export-csv`) has one row per game, team, role and week for
 every game of the session (archived and current), with the columns Session, Game, Play
-Mode, Team, Role, Player ("AI agent" for a seat without a player), Seat Controller (who
-played the seat in that game: `human` or `ai`), the weekly figures, Week Cost,
-Cumulative Cost, Controller (who decided that week's order: `human`, `ai` or
-`warm_up`), Auto Order, AI Fallback, AI Error, Reasoning, Prompt, Model, Agent Version
-and Prompt Version.
+Mode, Team, Role, Player ("AI agent" for a seat without a player), Controller (who
+played the seat in that game: `human` or `ai`), the weekly figures under the names of
+the order form (Shipment Received, Incoming Order (Customer Demand at the Retailer),
+Shipped, On Hand, Backlog, In Transit, In Production, On Order, Inventory Position,
+Order), Week Cost, Cost So Far, the flags Warm-up, Auto Order and AI Fallback (yes or
+no), AI Error, Reasoning, Prompt, Model, Agent Version and Prompt Version. A text cell
+that starts like a spreadsheet formula (`=`, `+`, `-`, `@`, tab, carriage return) gets a
+leading apostrophe (`export.spreadsheet_safe`), so names, instructions and AI
+reasoning cannot run as formulas when the file is opened.
 
 ## Session files
 

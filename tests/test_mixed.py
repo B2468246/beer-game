@@ -262,11 +262,11 @@ def test_two_human_roles_with_a_short_team_and_advance_now(fake_ai):
     rows = csv_rows(fake_ai, sid)
     by_seat = {(r["Team"], r["Role"], r["Week"]): r for r in rows}
     short_name, full_name = short["name"], full["name"]
-    assert by_seat[(short_name, "Distributor", "1")]["Seat Controller"] == "ai"
+    assert by_seat[(short_name, "Distributor", "1")]["Controller"] == "ai"
     assert by_seat[(short_name, "Distributor", "1")]["Player"] == "AI agent"
     assert by_seat[(short_name, "Distributor", "1")]["Model"] == "fake"
     assert by_seat[(short_name, "Distributor", "1")]["Prompt"] == DEFAULT_OBJECTIVE
-    assert by_seat[(full_name, "Distributor", "1")]["Seat Controller"] == "human"
+    assert by_seat[(full_name, "Distributor", "1")]["Controller"] == "human"
     assert by_seat[(full_name, "Distributor", "1")]["Auto Order"] == "yes"
     assert by_seat[(full_name, "Distributor", "1")]["Model"] == ""
     assert by_seat[(full_name, "Retailer", "2")]["Controller"] == "human"

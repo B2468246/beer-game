@@ -1,4 +1,10 @@
-"""CSV export of every game of a session for the instructor."""
+"""CSV export of every game of a session for the instructor.
+
+Names, instructions and AI reasoning come from users and agents. A text cell that
+starts like a formula (=, +, -, @, tab, carriage return) would run when the file is
+opened in Excel, Sheets or LibreOffice, so it gets a leading apostrophe, which makes
+it plain text (OWASP: CSV injection). Numbers are written as numbers.
+"""
 
 import csv
 import io
@@ -6,13 +12,15 @@ import io
 from .config import ROLES
 from .results import get_teams_summary
 from .store import state
+from .teams import WARM_UP
 
-# Column title and the weekly record field it shows. The numbers are the ones the seat
-# decided on (after this week's shipments), then the order and the week's cost.
+# Column title and the weekly record field it shows, named as on the order form. The
+# numbers are the ones the seat decided on (after this week's shipments), then the
+# order and the week's cost.
 RECORD_COLUMNS = [
     ("Week", "round"),
-    ("Incoming Order", "demand"),
-    ("Incoming Shipment", "incoming_shipment"),
+    ("Shipment Received", "incoming_shipment"),
+    ("Incoming Order (Customer Demand at the Retailer)", "demand"),
     ("Shipped", "shipped"),
     ("On Hand", "inventory"),
     ("Backlog", "backlog"),
@@ -23,12 +31,22 @@ RECORD_COLUMNS = [
     ("Order", "order"),
 ]
 
-# "Seat Controller" says who played the seat in that game (human or ai); "Controller"
-# who decided the week's order (also warm_up for the fixed warm-up orders).
-CSV_HEADER = (["Session", "Game", "Play Mode", "Team", "Role", "Player", "Seat Controller"]
+# "Controller" says who played the seat in that game (human or ai). The flags say which
+# orders nobody chose: fixed warm-up orders, automatic orders for a player who did not
+# order in time, and AI fallbacks.
+CSV_HEADER = (["Session", "Game", "Play Mode", "Team", "Role", "Player", "Controller"]
               + [title for title, _ in RECORD_COLUMNS]
-              + ["Week Cost", "Cumulative Cost", "Controller", "Auto Order", "AI Fallback",
+              + ["Week Cost", "Cost So Far", "Warm-up", "Auto Order", "AI Fallback",
                  "AI Error", "Reasoning", "Prompt", "Model", "Agent Version", "Prompt Version"])
+
+FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
+
+
+def spreadsheet_safe(value):
+    """Text a spreadsheet would run as a formula, as plain text. Numbers unchanged."""
+    if isinstance(value, str) and value.startswith(FORMULA_STARTS):
+        return "'" + value
+    return value
 
 
 def _yes_no(value) -> str:
@@ -61,6 +79,10 @@ def results_csv() -> str:
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow(CSV_HEADER)
+
+    def write(row: list) -> None:
+        writer.writerow([spreadsheet_safe(cell) for cell in row])
+
     for played in session_games():
         meta = played["meta"]
         agent = meta.get("agent") or {}
@@ -73,13 +95,13 @@ def results_csv() -> str:
                 prompt = instructions.get(team["id"], {}).get(role, "")
                 for entry in records.get(role, []):
                     is_ai = entry.get("controller") == "ai"
-                    writer.writerow(
+                    write(
                         [state["name"], played["game_num"], meta.get("play_mode", ""),
                          team["name"], role, names.get(role, ""), seats.get(role, "")]
                         + [entry.get(field, "") for _, field in RECORD_COLUMNS]
                         + [f"{entry.get('cost', 0):.2f}",
                            f"{entry.get('cumulative_cost', 0):.2f}",
-                           entry.get("controller", ""),
+                           _yes_no(entry.get("controller") == WARM_UP),
                            _yes_no(entry.get("auto_order")),
                            _yes_no(entry.get("ai_fallback")),
                            entry.get("ai_error") or "",

@@ -23,6 +23,8 @@ from .config import ROLES
 # Who decides a seat's order (team["controllers"]).
 HUMAN = "human"
 AI = "ai"
+# The controller recorded for the fixed orders of warm-up weeks.
+WARM_UP = "warm_up"
 
 
 def mixed_human_roles(settings: dict) -> Optional[list[str]]:

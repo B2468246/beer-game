@@ -30,12 +30,11 @@ from .engine import (generate_demand_sequence, new_team_state, place_orders, sea
                      stage_demands, start_week)
 from .results import compute_prizes, get_teams_summary, player_standings
 from .store import bound_session, current_session_id, save_state, state
-from .teams import AI, HUMAN, ai_seat_count, mixed_human_roles, seat_controllers, team_sizes
+from .teams import (AI, HUMAN, WARM_UP, ai_seat_count, mixed_human_roles, seat_controllers,
+                    team_sizes)
 from .ws import broadcast
 
 log = logging.getLogger("beergame.game")
-
-WARM_UP = "warm_up"   # the controller recorded for fixed warm-up orders
 
 # How a game ended (game_meta["end"]).
 END_COMPLETE = "complete"

@@ -68,6 +68,8 @@ An English rebuild of the prototype so that instructors elsewhere can try it.
   game stay counted, error answers are not counted, a call past the limits is not sent,
   and removing all players does not reset the session's number of games. Games on an
   instructor's own key no longer use up the server's limits.
+- The CSV export neutralises cells that a spreadsheet would run as formulas (names,
+  instructions, AI reasoning) and names its columns as the order form does.
 - Access hardening: wrong access codes from a shared classroom address no longer lock
   out the instructor of a running game; `X-Forwarded-For` counts only behind a trusted
   proxy; WebSocket messages are limited to 16 KiB and binary or early-closed sockets
