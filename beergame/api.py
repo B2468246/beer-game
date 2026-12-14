@@ -100,6 +100,12 @@ async def index():
     return FileResponse(os.path.join(STATIC_DIR, "index.html"))
 
 
+@app.get("/healthz")
+async def healthz():
+    """For the hosting platform's health check (render.yaml). Public, reveals nothing."""
+    return {"ok": True}
+
+
 # ── Who is asking ────────────────────────────────────────────────────────────
 
 def _client(request: Request) -> str:

@@ -14,10 +14,11 @@ FACTORY_PRODUCTION_WEEKS = 1
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC_DIR = os.path.join(ROOT_DIR, "static")
 
-# One JSON file per session. Render's free tier has ephemeral storage: sessions
-# survive WebSocket drops and browser reloads within the container lifetime, and
-# survive deploys only if a persistent disk is mounted here.
-SESSIONS_DIR = os.environ.get("BEERGAME_SESSIONS_DIR", os.path.join(ROOT_DIR, "sessions"))
+# One JSON file per session, reloaded when the server starts. On Render's free plan
+# the disk is ephemeral: the files are lost when the service sleeps, restarts or
+# redeploys. A paid instance with a persistent disk mounted here keeps them.
+SESSIONS_DIR = (os.environ.get("BEERGAME_SESSIONS_DIR", "").strip()
+                or os.path.join(ROOT_DIR, "sessions"))
 
 # Pause after each week so players can follow the board animation.
 WEEK_PAUSE_SECONDS = 3

@@ -1,6 +1,8 @@
 # Architecture
 
 A FastAPI server with a vanilla JavaScript front end. `python server.py` starts it.
+Everything a session holds lives in the memory of one server process and is saved as
+a JSON file per session.
 
 ## Play modes
 
@@ -17,8 +19,8 @@ and the same week loop; they differ only in who decides each seat's order.
 
 | File | Purpose |
 |---|---|
-| `server.py` | Entry point: runs `beergame.api.app` with uvicorn on `$PORT` (default 8000). |
-| `beergame/config.py` | Roles, default settings, timing constants, `MAX_ORDER`, small helpers for environment variables. |
+| `server.py` | Entry point: prints the instructor and student addresses and runs `beergame.api.app` with uvicorn on `$PORT` (default 8000). |
+| `beergame/config.py` | Roles, default settings, timing constants, `MAX_ORDER`, the sessions folder, small helpers for environment variables. |
 | `beergame/store.py` | Sessions in memory, the session bound to the current request or game task, JSON files in `sessions/`. |
 | `beergame/engine.py` | Game mechanics for one team, week by week: `start_week`, `seat_view` (what a seat sees when it decides), `place_orders`, and the bullwhip ratio. No I/O. |
 | `beergame/game.py` | One week loop for every mode: each seat's order comes from its controller (human or AI); warm-up weeks, the instructor's controls (pause, resume, advance now, end), the loop's task per session, crash handling. |
@@ -34,83 +36,12 @@ and the same week loop; they differ only in who decides each seat's order.
 | `beergame/export.py` | CSV export of every game of the session, with the same figures as the order form. |
 | `beergame/teams.py` | Team sizes and roles (teams of four or three with neighboring roles; in the mixed mode one student per human role, the last team possibly short) and who decides each seat (`seat_controllers`). |
 | `beergame/guide.py` | The students' guide, written from the session's settings and play mode (`student_guide`). |
-| `static/` | The single-page front end (`index.html`, `js/`, `css/`). |
-
-## Access and limits
-
-### Who is who
-
-- **Instructor.** If `BEERGAME_ACCESS_CODE` is set, every instructor route needs it in
-  the `X-Access-Code` header (`POST /api/login` checks it for the sign-in screen). Ten
-  wrong codes within 10 minutes from one address block further tries with a 429. The
-  address is the peer, or the last `X-Forwarded-For` hop behind a proxy.
-- **Owner token.** Creating a session returns an owner token once; the server stores
-  only its SHA-256 hash. Every route that reads or changes the session as instructor
-  needs it in `X-Owner-Token`. `GET /api/sessions` lists only the sessions whose tokens
-  the browser sends in `X-Owner-Tokens` (comma separated). The browser keeps the tokens
-  in `localStorage`, so a session is visible in the browser that created it.
-- **Player secret.** Joining returns a player secret (hash stored). Every student action
-  sends it in `X-Player-Secret`; the player id comes from the secret, never from the
-  request body. Joining again under the same name works only with that secret.
-- **WebSocket.** A browser cannot set headers on a WebSocket, so the first message is
-  `{"owner_token", "access_code"}` or `{"player_secret"}`. The server checks the Origin
-  against the Host, answers `{"type": "ready"}`, and closes with 4401 on bad credentials
-  or 1008 for an unknown session.
-
-### What a student sees
-
-`views.state_for(viewer)` builds `/api/state` for each viewer. A student gets their own
-player, their own team, and during play only their teammates' shipments in transit (no
-stock, orders or costs of other seats, no other teams). After the game the student sees
-their team in full, the other teams' costs, the standings and the prizes. Students get
-only the settings in `views.STUDENT_SETTINGS`: no demand pattern, and the number of
-weeks only when `show_total_weeks` is on. Only the Retailer's records and order form
-carry customer demand; the bullwhip ratios appear after the game. An open order form
-comes back on reload (`open_orders`, with the order already submitted).
-In the mixed mode a student's team overview (`controllers`) and team summary
-(`controller` per seat, the name "AI agent" for an AI seat) say who plays each seat. With `show_ai_roles` off
-(`views.partners_hidden`), a student's team overview lists only their own seats and the
-other seats carry only their role names (no name, no controller, members only the
-student), until the game is over; then the results show who played each seat.
-**The guide.** `guide.student_guide(settings)` writes the rules for the live settings:
-the chain and who plays it in the play mode, the steps of a week, the delays (the same
-sentences `prompts.delay_text` gives the agents), the start, the figures of the order
-form, who sees what, the costs (`prompts.cost_text`), the horizon only when it is shown,
-and how orders or instructions are given. It holds no strategy advice; a short neutral
-note on the bullwhip effect comes only with the results. `/api/state` carries it as
-`guide` for students and the instructor; the browser shows it before a student's first
-design or playing screen (once per tab, session and play mode), from the "How the game
-works" button, and to the instructor as a preview in the lobby. The text is plain:
-the browser sets it with `textContent`.
-
-`views.message_for` filters every broadcast the same way; message types not listed in
-`STUDENT_MESSAGES` (for example settings) never reach students. Game metadata, AI usage
-and pause reasons are for the instructor only.
-
-### The API key
-
-The key comes only from `ANTHROPIC_API_KEY` in the environment, and the server uses it
-only when `BEERGAME_ACCESS_CODE` is set or `BEERGAME_LOCAL=1` (a machine of one's own).
-A server with a key but no access code keeps AI off and says why, so a public
-deployment never spends the key for anonymous visitors. For self-hosting,
-`BEERGAME_ALLOW_UI_KEY=1` lets an instructor enter their own key at sign-in; it is held
-in memory for their sessions only and never saved or returned. `BEERGAME_FAKE_AI=1`
-needs no key. `GET /api/config` tells the front end whether AI is available and why
-not; without AI the human mode still works and the two modes with AI agents are greyed
-out.
-
-### Validation and limits
-
-`limits.validate_settings` accepts only known settings, each with type and bounds
-(rounds 1..`BEERGAME_MAX_ROUNDS`, lead time 1..4, costs 0..10 and so on); one bad value
-rejects the whole update with a 422. Settings change only in the lobby. Names are at
-most 40 characters without `<`, `>` or control characters; instructions at most
-`BEERGAME_MAX_PROMPT_CHARS` per role; orders whole numbers 0..200 for the open week.
-Request bodies over 64 KB get a 413. Counts: `BEERGAME_MAX_SESSIONS` (20),
-`BEERGAME_MAX_PLAYERS` per session (60), `BEERGAME_MAX_GAMES_PER_SESSION` (5). Routes
-that would wipe a running game answer 409. `/docs` and `/openapi.json` are off.
-
-Errors come back as `{"error": "<sentence for the user>"}` with the status code.
+| `static/` | The single-page front end (`index.html`, `js/`, `css/`). Classic scripts with global functions; every user or AI string is inserted as text or escaped. |
+| `tests/` | Tests through the HTTP API and of the engine, prompts, agents and docs. |
+| `scripts/run-local.sh` | Local run: creates `.venv`, installs the requirements, loads `.env`, sets `BEERGAME_LOCAL=1`, starts `server.py`. |
+| `render.yaml` | Render Blueprint: build and start command, health check, environment variables. |
+| `requirements.txt`, `requirements-dev.txt` | Pinned runtime dependencies; test dependencies on top. |
+| `.env.example` | Every environment variable with its default and a one-line explanation. |
 
 ## Settings
 
@@ -124,6 +55,8 @@ prizes. `demand_type: "normal"` draws customer demand from a normal distribution
 gives the same demand in every game. For the mixed mode: `human_roles` (`["Retailer"]`;
 1 to 3 distinct roles, stored in chain order), `show_ai_roles` (on) and
 `ai_instructions` (the default objective; at most `BEERGAME_MAX_PROMPT_CHARS`).
+A new session starts in the AI agents mode, or in the human mode when no AI is
+available.
 
 ## A week
 
@@ -132,33 +65,30 @@ gives the same demand in every game. For the mixed mode: `human_roles` (`["Retai
 1. Every stage receives the shipment due this week (`receive_shipments`).
 2. Every stage ships its customer's order plus backlog, as far as stock allows
    (`ship_downstream`).
-3. Every seat decides on the same post-shipping view (`seat_view`): the shipment
-   received, the incoming order (customer demand for the Retailer), on hand, backlog,
-   in transit, on order (Factory: in production), inventory position and cost so far.
-   A human sees these figures in the order form, an AI agent gets them in its weekly
-   message.
+3. Every seat decides on the same post-shipping view (`seat_view`, see below). A human
+   sees it in the order form, an AI agent gets it in its weekly message.
 4. Orders are placed and the week's costs are booked (`place_orders`).
 5. The Factory's order of this week starts production; last week's batch enters its
    shipping pipeline (`finish_production`).
 
-An order placed in week t arrives in week t+3 for every role. "On order" is what the
-supplier still owes (Sterman's supply line): each stage except the Factory starts with
-an order slip of one week's flow, which the supplier always ships in week 1, so on order
-equals the supplier's backlog toward the stage. Inventory position is on hand + in
-transit + on order − backlog. These figures are for display and decisions only; they
-never change shipments or costs (pinned in `tests/test_engine.py`).
+An order placed in week t arrives in week t+3 for every role: 1 week until the supplier
+ships, then `lead_time` (2) weeks in transit; the Factory's order spends
+`FACTORY_PRODUCTION_WEEKS` (1) in production and then 2 weeks in transit, always in
+full. Shipping is constrained: a supplier ships only what it has, and the rest of its
+customer's order stays as backlog. `tests/test_mechanics.py` pins the demand step, the
+t+3 arrival for every role and the recorded per-role costs of a fixed 36-week order
+table.
 
 Each seat's order comes from its controller (`team["controllers"]`, set when the game
 begins by `teams.seat_controllers(team, settings)`: every seat human in the human mode,
 every seat AI in the AI mode, and in the mixed mode human exactly where the team has a
-student). In the first `warm_up_weeks` every order
-is fixed at the starting flow and nobody is asked. AI seats are asked in parallel; human
-seats get an order form through `state["open_week"]` (`order_request` broadcast,
-`POST /api/submit-order`). All teams play the same week; the week closes when every
-human order is in, when the instructor presses Advance now, or after
-`HUMAN_ORDER_TIMEOUT_SECONDS` (300; the clock stops while the game is paused). A missing
-human order repeats that player's last order (in week 1 the initial order slip) and is
-recorded with `auto_order=true`.
+student). In the first `warm_up_weeks` every order is fixed at the starting flow and
+nobody is asked. AI seats are asked in parallel; human seats get an order form through
+`state["open_week"]` (`order_request` broadcast, `POST /api/submit-order`). All teams
+play the same week; the week closes when every human order is in, when the instructor
+presses Advance now, or after `HUMAN_ORDER_TIMEOUT_SECONDS` (300; the clock stops while
+the game is paused). A missing human order repeats that player's last order (in week 1
+the initial order slip) and is recorded with `auto_order=true`.
 
 Each weekly record stores the decision-time figures (`demand`, `incoming_shipment`,
 `shipped`, `inventory`, `backlog`, `pipeline` = in transit, `in_production`,
@@ -166,6 +96,59 @@ Each weekly record stores the decision-time figures (`demand`, `incoming_shipmen
 `cost` and `cumulative_cost`, plus who decided: `controller` (`ai`, `human` or
 `warm_up`), `auto_order`, `reasoning`, `ai_fallback` and `ai_error`. The CSV export uses
 the same labels as the order form.
+
+## Information model
+
+### What a seat sees when it decides
+
+`engine.seat_view` is the one view for humans and agents: the shipment received this
+week, the incoming order (customer demand for the Retailer, the downstream stage's
+order for the others), on hand, backlog, in transit, on order (Factory: in production),
+inventory position and cost so far. "On order" is what the supplier still owes
+(Sterman's supply line): each stage except the Factory starts with an order slip of
+one week's flow, which the supplier always ships in week 1, so on order equals the
+supplier's backlog toward the stage. Inventory position is on hand + in transit + on
+order − backlog. These figures are for display and decisions only; they never change
+shipments or costs (pinned in `tests/test_engine.py`). `tests/test_information.py`
+checks, for every seat and week, that the message an agent receives equals the one
+built from a human's order form in the same position.
+
+### What each browser receives
+
+`views.state_for(viewer)` builds `/api/state` for each viewer. The instructor gets the
+whole session. A student gets their own player, their own team, and during play only
+their teammates' shipments in transit (no stock, orders or costs of other seats, no
+other teams). After the game the student sees their team in full, the other teams'
+costs, the standings and the prizes. Students get only the settings in
+`views.STUDENT_SETTINGS`: no demand pattern, and the number of weeks only when
+`show_total_weeks` is on. Only the Retailer's records and order form carry customer
+demand; the bullwhip ratios appear after the game. An open order form comes back on
+reload (`open_orders`, with the order already submitted).
+
+In the mixed mode a student's team overview (`controllers`) and team summary
+(`controller` per seat, the name "AI agent" for an AI seat) say who plays each seat.
+With `show_ai_roles` off (`views.partners_hidden`), a student's team overview lists
+only their own seats and the other seats carry only their role names (no name, no
+controller, members only the student), until the game is over; then the results show
+who played each seat.
+
+`views.message_for` filters every broadcast the same way. It is deny-by-default:
+message types not listed in `STUDENT_MESSAGES` (for example settings or `live_status`)
+never reach students. Game metadata, AI usage and pause reasons are for the instructor
+only.
+
+### The students' guide
+
+`guide.student_guide(settings)` writes the rules for the live settings: the chain and
+who plays it in the play mode, the steps of a week, the delays (the same sentences
+`prompts.delay_text` gives the agents), the start, the figures of the order form, who
+sees what, the costs (`prompts.cost_text`), the horizon only when it is shown, and how
+orders or instructions are given. It holds no strategy advice; a short neutral note on
+the bullwhip effect comes only with the results. `/api/state` carries it as `guide` for
+students and the instructor; the browser shows it before a student's first design or
+playing screen (once per tab, session and play mode), from the "How the game works"
+button, and to the instructor as a preview in the lobby. The text is plain: the browser
+sets it with `textContent`.
 
 ## Game flow
 
@@ -233,14 +216,75 @@ AI roles and the short team, and a player with more than one role is told why.
   "AI agent". AI seats are not players: they are not in the standings, are not listed
   among the winning team's players and win no individual prize.
 
-## Session files
+## Access
 
-Each session is saved as JSON in `sessions/` (or `BEERGAME_SESSIONS_DIR`) with
-`"format": 2` (`store.SESSION_FORMAT`). Files saved by an older version (other role
-names and record fields) are skipped at start with a log line. Settings added later
-(for example the mixed-mode settings) get their defaults when a file is loaded. A game that was running
-when the server stopped comes back finished, with the weeks played and a note for the
-instructor.
+### Who is who
+
+- **Instructor.** If `BEERGAME_ACCESS_CODE` is set, every instructor route needs it in
+  the `X-Access-Code` header (`POST /api/login` checks it for the sign-in screen). Ten
+  wrong codes within 10 minutes from one address block further tries with a 429. The
+  address is the peer, or the last `X-Forwarded-For` hop behind a proxy.
+- **Owner token.** Creating a session returns an owner token once; the server stores
+  only its SHA-256 hash. Every route that reads or changes the session as instructor
+  needs it in `X-Owner-Token`. `GET /api/sessions` lists only the sessions whose tokens
+  the browser sends in `X-Owner-Tokens` (comma separated). The browser keeps the tokens
+  in `localStorage`, so a session is visible in the browser that created it.
+- **Player secret.** Joining returns a player secret (hash stored). Every student action
+  sends it in `X-Player-Secret`; the player id comes from the secret, never from the
+  request body. Joining again under the same name works only with that secret.
+- **WebSocket.** A browser cannot set headers on a WebSocket, so the first message is
+  `{"owner_token", "access_code"}` or `{"player_secret"}`. The server checks the Origin
+  against the Host, answers `{"type": "ready"}`, and closes with 4401 on bad credentials
+  or 1008 for an unknown session.
+
+### Routes
+
+The session is named by `?session_id=`. "Owner" means the access code (if one is set)
+plus the session's owner token.
+
+| Route | Who | Does |
+|---|---|---|
+| `GET /`, `/static/...` | anyone | The page. |
+| `GET /healthz` | anyone | `{"ok": true}` for the hosting platform's health check. |
+| `GET /api/config` | anyone | Whether an access code is needed, whether AI is available (and why not), the limits for the forms. |
+| `POST /api/login` | access code | Checks the code. |
+| `GET /api/sessions`, `POST /api/sessions` | access code | The sessions this browser owns; create a session (returns its owner token once). |
+| `DELETE /api/sessions/{id}` | owner | Deletes a session, not while a game runs. |
+| `POST /api/api-key` | owner, only with `BEERGAME_ALLOW_UI_KEY=1` | The session's own key, in memory. |
+| `POST /api/settings` | owner | Changes settings, in the lobby only. |
+| `GET /api/join-info`, `POST /api/join` | anyone with the join link | Whether the lobby is open; join (returns the player secret once). |
+| `POST /api/lock-in`, `/api/unlock`, `/api/ready` | player | The design phase. |
+| `POST /api/submit-order` | player | The order of one of the player's own seats for the open week. |
+| The routes under "Game flow" | owner | Start, begin, pause, resume, advance, end, play again, new game, remove all players. |
+| `GET /api/export-csv` | owner | Every game of the session as CSV. |
+| `GET /api/state` | owner or player | The whole session, or the student's filtered view. |
+| `WS /ws` | owner or player (first message) | Broadcasts, filtered per viewer. |
+
+### The API key
+
+The key comes only from `ANTHROPIC_API_KEY` in the environment, and the server uses it
+only when `BEERGAME_ACCESS_CODE` is set or `BEERGAME_LOCAL=1` (a machine of one's own).
+A server with a key but no access code keeps AI off and says why, so a public
+deployment never spends the key for anonymous visitors. For self-hosting,
+`BEERGAME_ALLOW_UI_KEY=1` lets an instructor enter their own key at sign-in; it is held
+in memory for their sessions only and never saved or returned. `BEERGAME_FAKE_AI=1`
+needs no key. `GET /api/config` tells the front end whether AI is available and why
+not; without AI the human mode still works and the two modes with AI agents are greyed
+out.
+
+### Validation and limits
+
+`limits.validate_settings` accepts only known settings, each with type and bounds
+(rounds 1..`BEERGAME_MAX_ROUNDS`, lead time 1..4, costs 0..10 and so on); one bad value
+rejects the whole update with a 422. Settings change only in the lobby. Names are at
+most 40 characters without `<`, `>` or control characters; instructions at most
+`BEERGAME_MAX_PROMPT_CHARS` per role; orders whole numbers 0..200 for the open week.
+Request bodies over 64 KB get a 413, bodies without a Content-Length a 411. Counts:
+`BEERGAME_MAX_SESSIONS` (20), `BEERGAME_MAX_PLAYERS` per session (60),
+`BEERGAME_MAX_GAMES_PER_SESSION` (5). Routes that would wipe a running game answer 409.
+`/docs`, `/redoc` and `/openapi.json` are off.
+
+Errors come back as `{"error": "<sentence for the user>"}` with the status code.
 
 ## AI agents
 
@@ -316,19 +360,19 @@ Before a game with AI seats begins, `game.begin_game` reserves its projected cal
 seats of all teams times the weeks after warm-up, `game.projected_ai_calls`) with
 `UsageMeter.reserve`; in the mixed mode only the AI seats count, including those of a
 short last team. `POST /api/start` checks the same number for the teams a start would
-form. The reservation fails with a message for the
-instructor if the calls used plus all reservations would exceed `BEERGAME_MAX_AI_CALLS`
-(default 5000 per process) or the projected cost would exceed the optional
+form. The reservation fails with a message for the instructor if the calls used plus all
+reservations would exceed `BEERGAME_MAX_AI_CALLS` (default 5000 per process) or the
+projected cost (average input so far, the full output cap) would exceed the optional
 `BEERGAME_AI_BUDGET_USD`. Each recorded call uses up one reserved call; the rest is
 released when the game ends. The instructor sees calls, tokens and the estimated cost of
-the session and what is left on the server (`views.ai_usage`).
+the session and what is left on the server (`views.ai_usage`). The process totals start
+from zero when the server starts; a session's own totals are saved with it.
 
 Each game stores `game_meta`: game number, play mode, model, `agent_version`,
 `prompt_version`, `max_output_tokens` and every team's instructions per AI seat (in the
-mixed mode the instructor's `ai_instructions`). The
-archive keeps it, the instructor's `/api/state` returns it with the usage, students never
-get it. `game_meta.end` says how the game ended (`complete`, `ended`, `crashed`,
-`server_restart`).
+mixed mode the instructor's `ai_instructions`). The archive keeps it, the instructor's
+`/api/state` returns it with the usage, students never get it. `game_meta.end` says how
+the game ended (`complete`, `ended`, `crashed`, `server_restart`).
 
 The CSV export (`GET /api/export-csv`) has one row per game, team, role and week for
 every game of the session (archived and current), with the columns Session, Game, Play
@@ -338,8 +382,42 @@ Cumulative Cost, Controller (who decided that week's order: `human`, `ai` or
 `warm_up`), Auto Order, AI Fallback, AI Error, Reasoning, Prompt, Model, Agent Version
 and Prompt Version.
 
+## Session files
+
+Each session is saved as JSON in `sessions/` (or `BEERGAME_SESSIONS_DIR`) with
+`"format": 2` (`store.SESSION_FORMAT`). Files saved by an older version (other role
+names and record fields) are skipped at start with a log line. Settings added later
+(for example the mixed-mode settings) get their defaults when a file is loaded. A game
+that was running when the server stopped comes back finished, with the weeks played and
+a note for the instructor. On Render's free plan the disk is ephemeral, so the files
+last only until the service sleeps, restarts or is redeployed.
+
+## Running and deploying
+
+- **Configuration** comes only from environment variables, read at startup;
+  `.env.example` lists all of them. An empty value counts as not set.
+- **Local:** `scripts/run-local.sh` (bash, macOS and Linux) finds Python 3.11 or newer
+  (`asyncio.TaskGroup` needs 3.11; 3.12 is what the pins are tested with), creates
+  `.venv` if needed, installs `requirements.txt`, sources `.env` if present, exports
+  `BEERGAME_LOCAL=1` and runs `server.py`. It says which AI the run uses (fake, Claude
+  with the given key, or none) and warns when no access code is set.
+- **Render:** `render.yaml` declares one free web service: Python 3.12, `pip install -r
+  requirements.txt`, `python server.py`, health check `/healthz`, the two secrets with
+  `sync: false` (values only in the Render Dashboard) and plain values for the caps.
+  Run exactly one instance: sessions, WebSocket clients and the usage meter live in the
+  process.
+- **Dependencies:** `requirements.txt` pins the runtime set exactly (FastAPI,
+  Starlette, uvicorn, anthropic and their dependencies). `requirements-dev.txt` adds
+  pytest and pytest-asyncio. FastAPI's `TestClient` uses `httpx2`, which the `anthropic`
+  SDK already brings.
+
 ## Tests
 
 `.venv/bin/pytest -q`. The tests drive the app through its HTTP API with FastAPI's
 `TestClient`. Every request the SDK sends goes through `httpx2` and lands in the
 in-process fake in `tests/conftest.py`, so no test can reach the real API.
+`tests/conftest.py` also removes every `ANTHROPIC_*` and `BEERGAME_*` variable of the
+shell and points `BEERGAME_SESSIONS_DIR` at a temporary folder. `tests/test_repository.py`
+checks that `.env.example` and the README name every variable the server reads, that
+`render.yaml` keeps the secrets out and its health check answers, and that the
+requirements are pinned.

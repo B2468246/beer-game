@@ -8,8 +8,12 @@ __pycache__/
 # Local game data and secrets
 sessions/
 .env
+.env.*
+!.env.example
 
-# Editors and operating system
+# Local assistant and editor settings, operating system files
+.claude/
+CLAUDE.md
 .DS_Store
 .vscode/
 .idea/

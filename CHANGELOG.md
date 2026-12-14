@@ -1,0 +1,78 @@
+# Changelog
+
+All notable changes to this project. Versions are 0.x while the app is an early
+prototype.
+
+## 0.2.0 (2026-12-14): the rebuild
+
+An English rebuild of the prototype so that instructors elsewhere can try it.
+
+### Added
+
+- The **Humans + AI agents** mode: the instructor ticks the roles students play (one to
+  three), AI agents play the others with instructions the instructor writes, and a
+  setting decides whether players are told which roles are AI agents.
+- **Access and cost control** for a hosted demo on a server-side key: an instructor
+  access code, an owner token per session, a secret per player, a cap on AI calls and
+  an optional budget per server process, a reservation of each game's projected calls
+  before it starts, and live usage (calls, tokens, estimated cost) for the instructor.
+- **Instructor controls during play:** a live panel of who has ordered with a
+  countdown, and Advance now, Pause, Resume and End game. Missing orders repeat the
+  player's last order and are marked as automatic.
+- **Reloads are safe:** students rejoin with their secret and get their open order form
+  back; the instructor's tab reopens the session with its results and controls.
+- A **students' guide** written from the live settings, shown before the first game
+  and from a "How the game works" button.
+- Settings: show or hide the number of weeks (hidden by default), warm-up weeks with
+  fixed orders, random normal demand with a seed, individual prizes (off by default).
+- A **fake AI agent** (`BEERGAME_FAKE_AI=1`) for tests and demos without a key.
+- A CSV export of every game in the session, with who decided each order, the AI
+  reasoning, fallbacks, automatic orders, the instructions, the model and the prompt
+  version.
+- `README.md`, `docs/ARCHITECTURE.md`, `.env.example`, `scripts/run-local.sh`, a
+  `/healthz` route, an MIT `LICENSE` and automated tests.
+
+### Changed
+
+- One engine and one week loop for all three modes. Humans and AI agents decide on the
+  same information: the shipment and order received, on hand, backlog, in transit and
+  on order (the Factory: in production). Only the Retailer sees customer demand.
+- Defaults: 36 weeks and demand 4, then 8 from week 5, as in Sterman (1989); costs in
+  $; 3 games per session. The stage at the top of the chain is called the Factory.
+- The AI agents call Claude through the official `anthropic` SDK (2.20.0) with prompt
+  v2: the correct 3-week delay, costs from the settings, no game length unless it is
+  shown, brief reasoning and a structured JSON answer.
+- AI errors are no longer silent: temporary errors are retried; a call that still fails
+  orders the incoming order and is marked as a fallback; a rejected key, billing
+  problems or a reached spend limit pause the game for the instructor.
+- Teams avoid pairs when threes work (9 players give 3, 3, 3); a player in a small team
+  covers neighboring roles.
+- The bullwhip ratio is the variance of a stage's orders over the variance of customer
+  demand, shown as "n/a" when undefined. Standings across games follow players, not
+  team labels.
+- The server is split into modules (`beergame/`) and the page into scripts
+  (`static/js/`); the interface was reworded in one vocabulary, without emoji, with
+  labels for every field.
+- `requirements.txt` pins exact versions; `render.yaml` uses Python 3.12, a health
+  check and secrets without values.
+
+### Fixed
+
+- Restart and play again no longer get stuck or start overlapping game loops, and only
+  the instructor can start, restart or reset a session.
+- Students no longer receive other teams' data during play, and player names and AI
+  reasoning are escaped on the page.
+- The order box no longer suggests the incoming order.
+- Every setting is validated on the server with bounds.
+
+### Removed
+
+- The API-key screen for every instructor (the key now comes from the server's
+  environment), the research-only factory placeholder setting, the German launcher
+  and manual, duplicate guides and design prototypes.
+
+## 0.1.0 (April to June 2026): first prototype
+
+A single-file FastAPI server and page with a Humans mode and an AI mode (students write
+strategies for Claude agents), multiple sessions, an animated board, results across
+games and a CSV export.

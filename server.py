@@ -22,14 +22,17 @@ def local_ip() -> str:
 
 
 def main() -> None:
-    port = int(os.environ.get("PORT", 8000))
-    print(f"\n{'='*60}")
+    port = int(os.environ.get("PORT") or 8000)
+    class_url = f"http://{local_ip()}:{port}"
+    print(f"\n{'='*64}")
     print("  Beer Game")
-    print(f"  On this computer:  http://localhost:{port}")
-    print(f"  Network address:   http://{local_ip()}:{port}")
-    print("  Students join with the link in the session's lobby. Open the app")
-    print("  at the network address so that link works on their devices.")
-    print(f"{'='*60}\n")
+    print(f"  Instructor, on this computer:  http://localhost:{port}")
+    print(f"  Instructor, for a class:       {class_url}")
+    print("  Students: the join link in your session's lobby, for example")
+    print(f"            {class_url}/?join=true&s=<session code>")
+    print("  Open the app at the class address so the join link works on")
+    print("  students' devices in the same network.")
+    print(f"{'='*64}\n")
     uvicorn.run(app, host="0.0.0.0", port=port, log_level="warning")
 
 

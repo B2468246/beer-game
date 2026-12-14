@@ -1,3 +1,5 @@
+# Render Blueprint for the Beer Game (see README.md, "Deploy on Render").
+# Run exactly one instance: every session lives in this one server process.
 services:
   - type: web
     name: beer-game
@@ -5,6 +7,32 @@ services:
     plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: python server.py
+    healthCheckPath: /healthz
     envVars:
       - key: PYTHON_VERSION
-        value: 3.11.0
+        value: 3.12.13
+      # Secrets: no values here. Render asks for them when the Blueprint is first
+      # created; otherwise set them on the service's Environment page.
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: BEERGAME_ACCESS_CODE
+        sync: false
+      # Limits for a public demo. They count per server process and start from zero
+      # whenever the service restarts, so also set a spend limit on the API key in
+      # the Anthropic Console.
+      - key: BEERGAME_MAX_AI_CALLS
+        value: "2000"
+      - key: BEERGAME_AI_BUDGET_USD
+        value: "10"
+      - key: BEERGAME_MAX_OUTPUT_TOKENS
+        value: "700"
+      - key: BEERGAME_MAX_ROUNDS
+        value: "60"
+      - key: BEERGAME_MAX_PLAYERS
+        value: "60"
+      - key: BEERGAME_MAX_SESSIONS
+        value: "20"
+      - key: BEERGAME_MAX_GAMES_PER_SESSION
+        value: "5"
+      - key: BEERGAME_MAX_PROMPT_CHARS
+        value: "1500"
