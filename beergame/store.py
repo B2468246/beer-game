@@ -85,6 +85,7 @@ def make_empty_session(session_id: str, name: str = "", owner_token_hash: str = 
         "teams": [],
         "rounds_data": {},
         "game_history": [],  # list of completed game snapshots
+        "games_cleared": 0,  # games removed by "Remove all players" (they still count)
         "current_round": 0,
         "demand_sequence": [],
         "created_at": time.time(),

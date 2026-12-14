@@ -99,9 +99,10 @@ def cannot_start(sizes: list[int]) -> Optional[str]:
     calls = projected_ai_calls(sizes)
     if not calls:
         return no_more_games()
-    if not agents.runtime().available_for(current_session_id.get()):
+    sid = current_session_id.get()
+    if not agents.runtime().available_for(sid):
         return access.policy().ai_unavailable_reason()
-    return no_more_games() or agents.runtime().meter.check_capacity(calls)
+    return no_more_games() or agents.runtime().meter.capacity_refusal(sid, calls)
 
 
 async def begin_game() -> Optional[str]:
@@ -134,9 +135,6 @@ async def begin_game() -> Optional[str]:
     for team in state["teams"]:
         team["controllers"] = seat_controllers(team, state["settings"])
     state["game_meta"] = _game_meta()
-
-    for player in state["players"].values():
-        player["games_played"] = player.get("games_played", 0) + 1
     save_state()
 
     await broadcast({"type": "game_begin", "total_rounds": state["settings"]["rounds"],
@@ -196,6 +194,13 @@ async def _run_in_session(sid: str):
                 del running_games[sid]
 
 
+async def stop_all_loops() -> None:
+    """Server shutdown: end every week loop while the AI runtime still exists. The
+    games stay "playing" on disk and end with the weeks played at the next start."""
+    for sid in list(running_games):
+        await stop_loop(sid, grace=0)
+
+
 async def stop_loop(sid: str, grace: float = FINISH_GRACE_SECONDS) -> None:
     """Make sure no week loop of `sid` runs: wait up to `grace` seconds for it to end
     on its own (it may be announcing the results), then cancel it."""
@@ -236,10 +241,15 @@ async def _wait_until(done: Callable[[], bool],
 
 
 async def pause_game(info: dict) -> bool:
-    """Pause the bound session's game. False if it is already paused."""
-    if state.get("pause"):
+    """Pause the bound session's game. False if it is already paused.
+
+    An AI failure during the instructor's pause replaces its reason (the pause keeps
+    its start), so the instructor sees why the agents stopped.
+    """
+    current = state.get("pause")
+    if current and info["reason"] == INSTRUCTOR_PAUSE["reason"]:
         return False
-    state["pause"] = {**info, "since": time.time()}
+    state["pause"] = {**info, "since": current["since"] if current else time.time()}
     save_state()
     await broadcast({"type": "game_paused", "pause": state["pause"]})
     await broadcast_live()
@@ -397,7 +407,14 @@ async def _decide(week: int, week_views: dict, settings: dict) -> dict:
 
 
 async def _finish_game(end: str):
-    """The game is over (played to the end, ended by the instructor, or crashed)."""
+    """The game is over (played to the end, ended by the instructor, or crashed).
+
+    The unused AI calls go back to the server first, so the results show what is left.
+    """
+    sid = current_session_id.get()
+    meter = agents.runtime().meter
+    meter.release(sid)
+    state["ai_usage"] = meter.session_report(sid)
     state["phase"] = "finished"
     state["open_week"] = None
     state["pause"] = None
@@ -410,11 +427,12 @@ async def _finish_game(end: str):
         "type": "game_finished",
         "teams": summaries,
         "standings": player_standings(),
-        "game_num": views.games_played(),
+        "game_num": views.game_number(),
         "prizes": compute_prizes(summaries, state["settings"]["individual_prizes"]),
         "end": end,
         "weeks_played": views.weeks_played(),
         "game_error": state.get("game_error"),
+        "ai_usage": views.ai_usage(),
     })
 
 

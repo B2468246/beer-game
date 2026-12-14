@@ -16,6 +16,9 @@ How the request stays valid (anthropic==2.20.0, default model claude-haiku-4-5-2
   and error class, never by message text:
   fatal (401, 402, 403, spend limit, other 4xx) -> AgentUnavailableError, which the
   game loop turns into a pause; anything else -> a fallback order for this call only.
+- Every call is metered when it is sent (see usage.py): an error answer is taken back,
+  a call cut off by End game stays counted. A call that the server's limits no longer
+  allow is not sent; the game pauses with kind "limit".
 """
 
 import asyncio
@@ -56,6 +59,8 @@ FATAL_DETAILS = {
     "invalid_request": ("The Anthropic API rejected the AI request as invalid ({status}). This is "
                         "usually a configuration problem, for example an unknown model name "
                         "in BEERGAME_MODEL (now {model})."),
+    "limit": ("This server's limit on AI calls or its AI budget is used up, so the AI agents "
+              "cannot decide. End the game to see the results of the weeks played."),
 }
 
 # Shown in the week's record when one call falls back to the incoming order.
@@ -206,11 +211,14 @@ class AgentRuntime:
         return self.available or session_id in self._session_clients
 
     async def set_session_key(self, session_id: str, api_key: str) -> None:
-        """Use `api_key` for this session's AI seats (kept in memory, never saved)."""
+        """Use `api_key` for this session's AI seats (kept in memory, never saved). Its
+        calls do not count against the server's limits."""
         await self.forget_session(session_id)
         self._session_clients[session_id] = _new_client(api_key)
+        self.meter.own_key.add(session_id)
 
     async def forget_session(self, session_id: str) -> None:
+        self.meter.own_key.discard(session_id)
         client = self._session_clients.pop(session_id, None)
         if client is not None:
             await client.close()
@@ -222,16 +230,21 @@ class AgentRuntime:
                 "prompt_version": PROMPT_VERSION,
                 "max_output_tokens": self.max_output_tokens}
 
+    def _start_call(self, session_id: str) -> None:
+        if not self.meter.start_call(session_id):
+            raise AgentUnavailableError("limit", FATAL_DETAILS["limit"])
+
     async def decide(self, seat: Seat, session_id: str) -> AgentDecision:
         """One seat's order for one week. Raises AgentUnavailableError on fatal errors."""
         if self.fake:
-            self.meter.record(session_id)
+            self._start_call(session_id)
             return fake_decision(seat)
         client = self._session_clients.get(session_id) or self._client
         if client is None:
             raise AgentUnavailableError("no_key", FATAL_DETAILS["no_key"])
         role = seat.view["role"]
         async with self.semaphore:
+            self._start_call(session_id)
             try:
                 response = await client.messages.create(
                     model=self.model,
@@ -240,10 +253,16 @@ class AgentRuntime:
                     messages=[{"role": "user", "content": week_message(seat.view, seat.history)}],
                     output_config={"format": {"type": "json_schema", "schema": ANSWER_SCHEMA}},
                 )
-            except anthropic.APIError as error:
-                self.meter.record(session_id)
+            except anthropic.APIStatusError as error:
+                self.meter.refund_call(session_id)   # an error answer is not billed
                 return self._failed(error, seat)
-        self.meter.record(session_id, response.usage.input_tokens, response.usage.output_tokens)
+            except anthropic.APIError as error:      # no answer: it may have been billed
+                return self._failed(error, seat)
+            except asyncio.CancelledError:           # cut off by End game or shutdown
+                self.meter.cut_off_call(session_id)
+                raise
+        self.meter.finish_call(session_id, response.usage.input_tokens,
+                               response.usage.output_tokens)
         decision = decision_from_response(response, seat)
         if decision.ai_fallback:
             log.warning("AI answer unusable (%s) for %s, request %s",

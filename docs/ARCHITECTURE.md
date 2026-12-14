@@ -164,10 +164,11 @@ instructions) → `playing` → `finished`. Only the instructor moves a session 
 | `POST /api/end` | playing | Cancels the week loop; the weeks played so far are the result (`game_meta.end = "ended"`). |
 | `POST /api/restart` | finished | Play again with the same teams: archives the game, keeps each player's instructions to edit, opens the design phase (AI mode) or begins at once. |
 | `POST /api/new-game` | designing, finished | Archives the game and goes back to the lobby; teams are formed again. |
-| `POST /api/kick-all` | not while playing | Removes every player and every game. |
+| `POST /api/kick-all` | not while playing | Removes every player and every game. The removed games still count against `total_games` (`state["games_cleared"]`). |
 
 The week loop of a session runs as one task kept in `game.running_games`; `begin_game`
-refuses while it runs. Routes that reset a session refuse while a game is playing and
+refuses while it runs. At shutdown the app first stops every loop
+(`game.stop_all_loops`), then closes the AI runtime. Routes that reset a session refuse while a game is playing and
 otherwise first stop a loop that is still announcing its results (`game.stop_loop`:
 wait a few seconds, then cancel). Waiting steps (paused, collecting orders) wait on one
 event per session and check their condition again whenever something changes
@@ -334,6 +335,8 @@ SDK error class, never by message text (`agents.failure_kind`):
   `AgentUnavailableError`. The game loop pauses the session (`state["pause"]`,
   broadcast `game_paused`), the instructor sees a banner with the reason and a Resume
   button (`POST /api/resume`), and after Resume only the failed seats are asked again.
+  If the instructor had paused already, the AI reason replaces theirs (the pause keeps
+  its start).
   The week's shipments are already done and its orders not yet placed, so nothing is
   lost or counted twice.
 - Anything else, after retries: that seat orders its incoming order of the week, and the
@@ -363,10 +366,24 @@ short last team. `POST /api/start` checks the same number for the teams a start 
 form. The reservation fails with a message for the instructor if the calls used plus all
 reservations would exceed `BEERGAME_MAX_AI_CALLS` (default 5000 per process) or the
 projected cost (average input so far, the full output cap) would exceed the optional
-`BEERGAME_AI_BUDGET_USD`. Each recorded call uses up one reserved call; the rest is
-released when the game ends. The instructor sees calls, tokens and the estimated cost of
-the session and what is left on the server (`views.ai_usage`). The process totals start
-from zero when the server starts; a session's own totals are saved with it.
+`BEERGAME_AI_BUDGET_USD`. The rest of the reservation is released when the game ends,
+before the results are broadcast (`game_finished` carries the fresh `ai_usage`).
+
+A call counts when it is sent (`UsageMeter.start_call`, inside the semaphore) and uses
+up one reserved call; the SDK's retries belong to that one call. An answer adds its
+tokens (`finish_call`). An error answer (`anthropic.APIStatusError`) was not billed: the
+call is taken back and returns to the reservation (`refund_call`), so a game paused by
+a rejected key can resume. A call cut off by End game or a shutdown may still be
+billed: it stays counted with the average input and the full output cap
+(`cut_off_call`). A timeout or connection error stays counted with no tokens. A call
+for which no reserved call is left must fit the limits like a new game, otherwise it is
+not sent and the game pauses with kind `limit`; so the limits are a hard stop. Sessions
+on an instructor's own key (`UsageMeter.own_key`) are metered per session only and
+never count against or reserve from the server's limits.
+
+The instructor sees calls, tokens and the estimated cost of the session and what is
+left on the server (`views.ai_usage`). The process totals start from zero when the
+server starts; a session's own totals are saved with it.
 
 Each game stores `game_meta`: game number, play mode, model, `agent_version`,
 `prompt_version`, `max_output_tokens` and every team's instructions per AI seat (in the

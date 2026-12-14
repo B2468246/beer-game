@@ -249,7 +249,8 @@ async def test_transient_errors_are_retried_then_fall_back(fake_anthropic, statu
     assert len(fake_anthropic.requests) == 4, "the SDK makes 1 attempt and 3 retries"
     assert (decision.order, decision.ai_fallback, decision.ai_error) == (7, True, kind)
     assert "No AI decision this week" in decision.reasoning
-    assert meter.session_report(SESSION)["calls"] == 1
+    # Every attempt got an error answer, which is not billed: the call is taken back.
+    assert meter.session_report(SESSION)["calls"] == 0
 
 
 def test_timeouts_and_connection_errors_are_transient():
@@ -310,7 +311,7 @@ async def test_usage_is_metered_per_session_and_in_total(fake_anthropic):
 def test_capacity_check_counts_calls():
     meter = UsageMeter(limits=Limits(max_calls=10))
     for _ in range(8):
-        meter.record(SESSION)
+        assert meter.start_call(SESSION)
 
     assert meter.check_capacity(2) is None
     assert "only 2 of 10 are left" in meter.check_capacity(3)

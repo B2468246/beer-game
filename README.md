@@ -234,6 +234,14 @@ sets 2,000) or the optional `BEERGAME_AI_BUDGET_USD` (checked with the full outp
 per call), the game does not start and the instructor is told why. The Humans mode
 always works.
 
+A call counts as soon as it is sent. A call that the API answers with an error (a
+rejected key, an overload) is not billed and is not counted. A call cut off by End
+game may still be billed, so it counts with the full output cap. A call that would go
+past the limits is not sent: the game pauses and the instructor can end it. Removing
+all players does not give a session its games back. Sessions that run on an
+instructor's own key (`BEERGAME_ALLOW_UI_KEY=1`) show their own usage but do not use up
+the server's limits.
+
 Other limits: at most 60 weeks per game, 60 players per session, 20 sessions on the
 server, 5 games per session, 1,500 characters of instructions per role, 40 characters
 per name and 64 KB per request; ten wrong access codes within 10 minutes block an

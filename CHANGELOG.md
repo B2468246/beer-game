@@ -64,6 +64,13 @@ An English rebuild of the prototype so that instructors elsewhere can try it.
   reasoning are escaped on the page.
 - The order box no longer suggests the incoming order.
 - Every setting is validated on the server with bounds.
+- The cost limits hold: an AI call counts as soon as it is sent, calls cut off by End
+  game stay counted, error answers are not counted, a call past the limits is not sent,
+  and removing all players does not reset the session's number of games. Games on an
+  instructor's own key no longer use up the server's limits.
+- The results show the AI usage after the unused calls are released; an AI error during
+  the instructor's pause replaces the pause reason; shutting down with a running game
+  no longer logs an error.
 
 ### Removed
 

@@ -35,9 +35,15 @@ def progress_counts() -> dict:
             "ready": sum(1 for p in players if p.get("ready_to_start"))}
 
 
-def games_played() -> int:
-    """Games begun in this session, the current one included."""
+def game_number() -> int:
+    """The number of the current or last game, counted in the session's history."""
     return len(state.get("game_history", [])) + (1 if state["rounds_data"] else 0)
+
+
+def games_played() -> int:
+    """Games begun in this session, the current one included, for the games limit.
+    Games removed with "Remove all players" still count."""
+    return state.get("games_cleared", 0) + game_number()
 
 
 def weeks_played() -> int:
@@ -54,7 +60,6 @@ def player_info(player: dict) -> dict:
             "locked_in": player["locked_in"],
             "ready_to_start": player.get("ready_to_start", False),
             "custom_prompts": player.get("custom_prompts", {}),
-            "games_played": player.get("games_played", 0),
             "games_remaining": max(0, state["settings"]["total_games"] - games_played())}
 
 
@@ -245,7 +250,7 @@ def state_for(viewer: Viewer) -> dict:
         "phase": state["phase"],
         "session_id": state["session_id"],
         "current_round": state["current_round"],
-        "game_num": games_played(),
+        "game_num": game_number(),
         "paused": bool(state.get("pause")),
         "progress": progress_counts(),
         "prizes": prizes(),

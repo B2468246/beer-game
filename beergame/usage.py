@@ -6,8 +6,20 @@ BEERGAME_PRICE_OUT_PER_MTOK (US dollars per million tokens).
 
 Before an AI game starts, its projected calls are reserved against the limits
 (BEERGAME_MAX_AI_CALLS, optional BEERGAME_AI_BUDGET_USD), so games running at the same
-time cannot together exceed them. Each call uses up one reserved call; what is left is
-released when the game ends.
+time cannot together exceed them. What is left is released when the game ends.
+
+A call is one request for one seat's decision (the SDK's retries of a failed request
+are part of it). It counts when it is sent and uses up one reserved call:
+- the API answers: its tokens are added;
+- the API answers with an error status: nothing was billed, so the call is taken back
+  and returns to the reservation (a game paused by such an error can resume);
+- the call is cut off (End game, shutdown): the API may still bill it, so it stays
+  counted at its worst case (average input, full output budget);
+- a call without a reserved call left must fit the limits like a new game, otherwise
+  it is not sent. The limits are therefore a hard stop.
+
+Sessions that use an instructor's own key (BEERGAME_ALLOW_UI_KEY) are metered per
+session but do not count against the server's limits, which protect the server's key.
 """
 
 from dataclasses import asdict, dataclass, field
@@ -67,18 +79,50 @@ class UsageMeter:
     total: Usage = field(default_factory=Usage)
     sessions: dict[str, Usage] = field(default_factory=dict)
     reserved: dict[str, int] = field(default_factory=dict)  # calls held per session
+    own_key: set[str] = field(default_factory=set)          # sessions on their own key
 
-    def record(self, session_id: str, input_tokens: int = 0, output_tokens: int = 0) -> None:
-        """Count one call. Calls that failed before a response count with 0 tokens."""
-        self.total.add(1, input_tokens, output_tokens)
-        self.sessions.setdefault(session_id, Usage()).add(1, input_tokens, output_tokens)
-        if self.reserved.get(session_id):
-            self.reserved[session_id] -= 1
+    def uses_server_key(self, session_id: str) -> bool:
+        return session_id not in self.own_key
+
+    def _add(self, session_id: str, calls: int, input_tokens: int = 0,
+             output_tokens: int = 0) -> None:
+        self.sessions.setdefault(session_id, Usage()).add(calls, input_tokens, output_tokens)
+        if self.uses_server_key(session_id):
+            self.total.add(calls, input_tokens, output_tokens)
+
+    def start_call(self, session_id: str) -> bool:
+        """Count one call as it is sent. False (nothing counted) if it may not be sent:
+        the session has no reserved call left and the limits are reached."""
+        if self.uses_server_key(session_id):
+            if self.reserved.get(session_id, 0) > 0:
+                self.reserved[session_id] -= 1
+            elif self.check_capacity(1) is not None:
+                return False
+        self._add(session_id, 1)
+        return True
+
+    def finish_call(self, session_id: str, input_tokens: int, output_tokens: int) -> None:
+        """Add the tokens of an answered call."""
+        self._add(session_id, 0, input_tokens, output_tokens)
+
+    def refund_call(self, session_id: str) -> None:
+        """The API answered with an error, so nothing was billed: take the call back."""
+        self._add(session_id, -1)
+        if self.uses_server_key(session_id) and session_id in self.reserved:
+            self.reserved[session_id] += 1
+
+    def cut_off_call(self, session_id: str) -> None:
+        """A call cut off before its answer may still be billed: count its worst case."""
+        self._add(session_id, 0, round(self._input_tokens_per_call()), self.max_output_tokens)
+
+    def capacity_refusal(self, session_id: str, calls: int) -> Optional[str]:
+        """Why `calls` more calls of this session do not fit the limits, or None."""
+        return self.check_capacity(calls) if self.uses_server_key(session_id) else None
 
     def reserve(self, session_id: str, calls: int) -> Optional[str]:
         """Hold `calls` for a game about to start. Returns the reason if they do not fit."""
-        refusal = self.check_capacity(calls)
-        if refusal is None:
+        refusal = self.capacity_refusal(session_id, calls)
+        if refusal is None and self.uses_server_key(session_id):
             self.reserved[session_id] = self.reserved.get(session_id, 0) + calls
         return refusal
 
@@ -116,13 +160,16 @@ class UsageMeter:
                 "estimated_cost_usd": round(self.prices.cost_usd(usage.input_tokens,
                                                                  usage.output_tokens), 4)}
 
+    def _input_tokens_per_call(self) -> float:
+        """The average input of the calls so far, or an assumed size before the first."""
+        if self.total.calls > 0 and self.total.input_tokens:
+            return self.total.input_tokens / self.total.calls
+        return DEFAULT_INPUT_TOKENS_PER_CALL
+
     def projected_cost_usd(self, calls: int) -> float:
         """Worst-case cost of `calls` more calls: average input so far, full output budget."""
-        if self.total.calls and self.total.input_tokens:
-            input_per_call = self.total.input_tokens / self.total.calls
-        else:
-            input_per_call = DEFAULT_INPUT_TOKENS_PER_CALL
-        return self.prices.cost_usd(calls * input_per_call, calls * self.max_output_tokens)
+        return self.prices.cost_usd(calls * self._input_tokens_per_call(),
+                                    calls * self.max_output_tokens)
 
     def check_capacity(self, projected_calls: int) -> Optional[str]:
         """None if `projected_calls` more calls fit the limits, otherwise the reason why not.

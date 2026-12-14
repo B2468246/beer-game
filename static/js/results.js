@@ -298,6 +298,7 @@ function renderProfResults(result) {
 function handleGameFinished(msg) {
     closeOrderForms();
     if (!APP.isStudent) {
+        renderAiUsage(msg.ai_usage);   // after the unused calls went back to the server
         renderProfResults(msg);
         return;
     }

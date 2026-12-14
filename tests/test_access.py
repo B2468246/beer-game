@@ -438,7 +438,7 @@ def test_a_reservation_holds_calls_until_the_game_ends():
     assert meter.reserve("a", 8) is None
     assert "only 4 of 12 are left" in meter.reserve("b", 8)
     for _ in range(3):
-        meter.record("a")
+        assert meter.start_call("a")
     assert meter.limits_report()["calls_left"] == 4
     meter.release("a")
     assert meter.limits_report()["calls_left"] == 9

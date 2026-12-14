@@ -41,6 +41,7 @@ async def lifespan(app: FastAPI):
     for sid, snap in sessions.items():
         ai.meter.restore_session(sid, snap.get("ai_usage"))
     yield
+    await game.stop_all_loops()
     await agents.stop_runtime()
 
 
@@ -322,7 +323,6 @@ async def join_game(body: dict, sid: str = Depends(bound_session_id)):
         "custom_prompts": {},
         "locked_in": False,
         "ready_to_start": False,
-        "games_played": 0,
     }
     save_state()
     await broadcast({
@@ -555,6 +555,8 @@ async def kick_all_players(sid: str = Depends(instructor)):
     kicked_count = len(state["players"])
     await broadcast({"type": "kicked_all"})
     await ws.close_session_clients(sid, students_only=True)
+    # The removed games still count against the session's number of games.
+    state["games_cleared"] = views.games_played()
     state["players"] = {}
     state["teams"] = []
     state["rounds_data"] = {}
