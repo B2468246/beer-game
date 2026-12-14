@@ -9,20 +9,24 @@ function initLobby() {
 
 function initLobbyFromState(s) {
     APP.sessionId = s.session_id;
+    APP.ai = s.ai;
     initLobby();
-    // Restore settings
-    for (const [k, v] of Object.entries(s.settings)) {
+    applySettings(s.settings);
+    renderAiUsage(s.ai_usage);
+    // Restore players
+    const players = {};
+    for (const [pid, p] of Object.entries(s.players)) players[pid] = { name: p.name };
+    updatePlayerList(players, Object.keys(players).length);
+}
+
+// Show the server's settings in the lobby form.
+function applySettings(settings) {
+    for (const [k, v] of Object.entries(settings)) {
         const el = document.getElementById(`set-${k}`);
         if (el) el.value = v;
     }
-    updateDemandType(s.settings.demand_type);
-    if (s.settings.play_mode) setPlayMode(s.settings.play_mode, true);
-    // Restore players
-    if (s.players) {
-        const players = {};
-        for (const [pid, p] of Object.entries(s.players)) players[pid] = { name: p.name };
-        updatePlayerList(players, Object.keys(players).length);
-    }
+    showDemandOptions(settings.demand_type);
+    setPlayMode(settings.play_mode, true);
 }
 
 function copyJoinLink() {
@@ -30,6 +34,7 @@ function copyJoinLink() {
     navigator.clipboard.writeText(url);
 }
 
+// Instructor: the names in the lobby. Students only get the count.
 function updatePlayerList(players, count) {
     const list = document.getElementById('playerList');
     const countEl = document.getElementById('playerCountLobby');
@@ -37,9 +42,9 @@ function updatePlayerList(players, count) {
     if (countEl) countEl.textContent = `(${count})`;
     if (emptyMsg) emptyMsg.style.display = count > 0 ? 'none' : 'block';
 
-    if (list) {
+    if (list && players) {
         list.innerHTML = '';
-        for (const [pid, p] of Object.entries(players)) {
+        for (const p of Object.values(players)) {
             const chip = document.createElement('div');
             chip.className = 'player-chip';
             chip.textContent = p.name;
@@ -52,62 +57,51 @@ function updatePlayerList(players, count) {
     if (wc) wc.textContent = count;
     const jc = document.getElementById('joinPlayerCount');
     if (jc) jc.textContent = `${count} player${count !== 1 ? 's' : ''} joined`;
-
-    // Show "Start Game Now" button once we have at least 4 players
-    const startBtn = document.getElementById('studentStartBtn');
-    const hint = document.getElementById('waitingHint');
-    if (startBtn && hint && APP.isStudent) {
-        if (count >= 4) {
-            startBtn.style.display = '';
-            hint.textContent = 'Click Start when everyone is ready';
-            hint.classList.remove('pulse');
-        } else {
-            startBtn.style.display = 'none';
-            hint.textContent = `Waiting for ${4 - count} more player${4 - count !== 1 ? 's' : ''}…`;
-            hint.classList.add('pulse');
-        }
-    }
-}
-
-async function studentStartGame() {
-    const r = await api('/api/start', {});
-    if (r.error) { alert(r.error); return; }
-}
-
-async function studentPlayAgain() {
-    // Keep same teams, go directly back to agent design screen.
-    // No professor action needed — each group restarts independently.
-    const r = await api('/api/restart', {});
-    if (r.error) { alert(r.error); return; }
-    // The ws broadcast of 'game_restarted' will show the design screen
-    // for all players in the session automatically.
 }
 
 // ── Settings ───────────────────────────────────────────
+// Without a usable API key the AI mode is greyed out with the server's reason.
 function setPlayMode(mode, fromServer) {
+    const aiAvailable = !APP.ai || APP.ai.available;
+    if (mode === 'ai' && !aiAvailable && !fromServer) return;
     APP.playMode = mode;
     const aiBtn = document.getElementById('mode-ai');
     const humanBtn = document.getElementById('mode-human');
     const hint = document.getElementById('playModeHint');
-    if (aiBtn) aiBtn.className = mode === 'ai' ? 'btn btn-primary' : 'btn btn-outline';
+    if (aiBtn) {
+        aiBtn.className = mode === 'ai' ? 'btn btn-primary' : 'btn btn-outline';
+        aiBtn.disabled = !aiAvailable;
+    }
     if (humanBtn) humanBtn.className = mode === 'human' ? 'btn btn-primary' : 'btn btn-outline';
-    if (hint) hint.textContent = mode === 'ai'
-        ? 'AI agents decide orders based on strategies designed by students.'
-        : 'Students manually enter order quantities each round.';
+    if (hint) {
+        hint.textContent = !aiAvailable ? APP.ai.reason
+            : mode === 'ai' ? 'AI agents decide orders based on strategies designed by students.'
+            : 'Students manually enter order quantities each round.';
+    }
     if (!fromServer) updateSetting('play_mode', mode);
 }
 
+// The server checks every value; a refused one is reset to the server's setting.
 async function updateSetting(key, value) {
     const v = ['rounds','lead_time','initial_inventory','initial_pipeline','step_demand_before',
                'step_demand_after','step_round','total_games'].includes(key) ? parseInt(value) :
               ['holding_cost','backlog_cost','demand_std'].includes(key) ? parseFloat(value) : value;
-    await api('/api/settings', { [key]: v });
+    const r = await api('/api/settings', { [key]: v });
+    if (r.error) {
+        alert(r.error);
+        const s = await fetchState();
+        if (!s.error) applySettings(s.settings);
+    }
 }
 
-function updateDemandType(val) {
+function showDemandOptions(val) {
     document.getElementById('set-demand_type').value = val;
     document.getElementById('demand-step-opts').style.display = val === 'step' ? '' : 'none';
     document.getElementById('demand-variance-opts').style.display = val === 'step_variance' ? '' : 'none';
+}
+
+function updateDemandType(val) {
+    showDemandOptions(val);
     updateSetting('demand_type', val);
 }
 
@@ -130,9 +124,7 @@ function handleProfGameStarted(msg) {
 
 function initDesigningFromState(s) {
     renderTeamsOverview(s.teams);
-    const locked = Object.values(s.players).filter(p => p.locked_in).length;
-    const ready = Object.values(s.players).filter(p => p.ready_to_start).length;
-    const total = Object.keys(s.players).length;
+    const { locked_in: locked, ready, players: total } = s.progress;
     updateLockInProgress(locked, total);
     updateReadyProgress(ready, total);
     // If this student already pressed Ready, hide the button
@@ -148,10 +140,10 @@ function renderTeamsOverview(teams) {
     const container = document.getElementById('teamsOverview');
     container.innerHTML = teams.map(team => {
         const members = team.members.map(m =>
-            `<span class="role-badge ${m.roles[0]}">${m.roles.join(', ')}</span> ${m.name}`
+            `<span class="role-badge ${m.roles[0]}">${m.roles.join(', ')}</span> ${escapeHtml(m.name)}`
         ).join('<br>');
         return `<div class="card" style="box-shadow:none;border:1px solid var(--border);padding:16px;margin-bottom:8px">
-            <strong>${team.name}</strong><br><div class="text-sm mt-8">${members}</div>
+            <strong>${escapeHtml(team.name)}</strong><br><div class="text-sm mt-8">${members}</div>
         </div>`;
     }).join('');
 }
@@ -179,7 +171,7 @@ function updateReadyProgress(ready, total) {
 }
 
 async function unlockStrategies() {
-    const r = await api('/api/unlock', { player_id: APP.playerId });
+    const r = await api('/api/unlock', {});
     if (r.error) { alert(r.error); return; }
     showScreen('screen-student-design');
 }
@@ -188,7 +180,7 @@ async function pressReady() {
     const btn = document.getElementById('readyBtn');
     const hint = document.getElementById('readyHint');
     if (btn) btn.disabled = true;
-    const r = await api('/api/ready', { player_id: APP.playerId });
+    const r = await api('/api/ready', {});
     if (r.error) {
         if (btn) btn.disabled = false;
         alert(r.error);
@@ -200,5 +192,6 @@ async function pressReady() {
 }
 
 async function beginGame() {
-    await api('/api/begin', {});
+    const r = await api('/api/begin', {});
+    if (r.error) alert(r.error);
 }

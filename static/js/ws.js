@@ -2,34 +2,53 @@
 // Classic script: functions are global so inline onclick handlers can call them.
 
 // ── WebSocket ──────────────────────────────────────────
+// A browser cannot send headers on a WebSocket, so the first message says who we are.
+function socketHello() {
+    if (APP.isStudent) return { player_secret: APP.playerSecret };
+    return { owner_token: ownerTokens()[APP.sessionId], access_code: APP.accessCode };
+}
+
 function connectWS() {
     if (!APP.sessionId) return; // not bound to a session yet
+    if (APP.isStudent && !APP.playerSecret) return; // joins first
     try { if (APP.ws) APP.ws.close(); } catch (e) {}
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    APP.ws = new WebSocket(`${proto}://${location.host}/ws?session_id=${encodeURIComponent(APP.sessionId)}`);
-    APP.ws.onopen = () => {
+    const ws = new WebSocket(`${proto}://${location.host}/ws?session_id=${encodeURIComponent(APP.sessionId)}`);
+    APP.ws = ws;
+    ws.onopen = () => {
+        ws.send(JSON.stringify(socketHello()));
         const banner = document.getElementById('wsReconnectBanner');
         if (banner) banner.style.display = 'none';
     };
-    APP.ws.onmessage = (e) => {
+    ws.onmessage = (e) => {
         const msg = JSON.parse(e.data);
         handleWSMessage(msg);
     };
-    APP.ws.onclose = async (ev) => {
-        // Close code 1008 == policy violation (unknown_session from server)
-        // Close code 1000 + absence from session list == probably deleted.
+    ws.onclose = async (ev) => {
+        if (APP.ws !== ws) return; // replaced by a newer socket
+        // 1008: unknown session. 4401: our credentials were refused.
         if (ev && ev.code === 1008) { handleSessionGone(); return; }
+        if (ev && ev.code === 4401) { handleSocketRefused(); return; }
         if (APP.sessionId) {
-            try {
-                const r = await fetch(`/api/state?session_id=${encodeURIComponent(APP.sessionId)}`);
-                if (r.status === 404) { handleSessionGone(); return; }
-            } catch (e) {}
+            const info = await api('/api/join-info');
+            if (info.status === 404) { handleSessionGone(); return; }
         }
         // Show reconnection banner
         const banner = document.getElementById('wsReconnectBanner');
         if (banner) banner.style.display = '';
-        setTimeout(connectWS, 2000);
+        setTimeout(() => { if (APP.ws === ws) connectWS(); }, 2000);
     };
+}
+
+function handleSocketRefused() {
+    APP.ws = null;
+    if (APP.isStudent) {
+        usePlayerIdentity(APP.sessionId, null);
+        alert('Your place in this session was not found. Please join again.');
+        showScreen('screen-join');
+    } else {
+        signOut('Please sign in again.');
+    }
 }
 
 function handleWSMessage(msg) {
@@ -37,8 +56,6 @@ function handleWSMessage(msg) {
         case 'error':
             if (msg.message === 'unknown_session') {
                 handleSessionGone();
-            } else if (msg.message === 'no_api_key' && !APP.isStudent) {
-                alert(msg.detail);
             } else if (msg.message === 'game_crashed' && !APP.isStudent) {
                 alert(msg.detail);
                 openSession(APP.sessionId);
@@ -108,21 +125,14 @@ function handleWSMessage(msg) {
             }
             break;
         case 'settings_updated':
-            // Update settings inputs
-            for (const [k, v] of Object.entries(msg.settings)) {
-                const el = document.getElementById(`set-${k}`);
-                if (el) el.value = v;
-            }
-            if (msg.settings.play_mode) setPlayMode(msg.settings.play_mode, true);
+            applySettings(msg.settings);
             break;
         case 'kicked_all':
             if (APP.isStudent) {
                 // Wipe local identity and bounce back to join screen
-                APP.playerId = null;
-                APP.playerName = null;
-                try { localStorage.removeItem('beer_player_id'); } catch (e) {}
-                try { localStorage.removeItem('beer_player_name'); } catch (e) {}
-                alert('The professor has reset the session. Please rejoin.');
+                APP.ws = null;
+                usePlayerIdentity(APP.sessionId, null);
+                alert('Your instructor has reset the session. Please join again.');
                 showScreen('screen-join');
             } else {
                 fetchState().then(s => { initLobbyFromState(s); showScreen('screen-lobby'); });

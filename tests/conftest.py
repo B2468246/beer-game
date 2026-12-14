@@ -29,20 +29,10 @@ def pytest_unconfigure(config):
 
 
 @pytest.fixture
-def client():
-    from fastapi.testclient import TestClient
-
-    from server import app
-
-    with TestClient(app) as test_client:
-        yield test_client
-
-
-@pytest.fixture
 def start_app(monkeypatch):
-    """Start the app with extra environment variables: start_app(BEERGAME_FAKE_AI="1").
+    """Start the app with environment variables: start_app(BEERGAME_FAKE_AI="1").
 
-    The AI settings are read when the app starts, so they must be set before.
+    The access and AI settings are read when the app starts, so they must be set before.
     """
     from fastapi.testclient import TestClient
 
@@ -55,6 +45,27 @@ def start_app(monkeypatch):
             return stack.enter_context(TestClient(app))
 
         yield start
+
+
+@pytest.fixture
+def client(start_app):
+    """The app as run locally with a key (scripts/run-local.sh). The key is a dummy:
+    every request the SDK sends lands in FakeAnthropic."""
+    from support import DUMMY_KEY
+
+    return start_app(ANTHROPIC_API_KEY=DUMMY_KEY, BEERGAME_LOCAL="1")
+
+
+@pytest.fixture(autouse=True)
+def fresh_sessions():
+    """Every test starts with no sessions, in memory or on disk (the server caps their number)."""
+    from beergame.store import sessions
+
+    sessions.clear()
+    for name in os.listdir(_SESSIONS_DIR):
+        os.remove(os.path.join(_SESSIONS_DIR, name))
+    yield
+    sessions.clear()
 
 
 @pytest.fixture(autouse=True)

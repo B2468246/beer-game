@@ -7,8 +7,8 @@ that bound session, so game and API code can read and write it directly.
 
 import json
 import os
-import random
 import re
+import secrets
 import string
 import time
 from contextlib import contextmanager
@@ -68,10 +68,12 @@ def bound_session(sid: str):
         current_session_id.reset(token)
 
 
-def make_empty_session(session_id: str, name: str = "") -> dict:
+def make_empty_session(session_id: str, name: str = "", owner_token_hash: str = "") -> dict:
     return {
         "session_id": session_id,
         "name": name or f"Session {session_id}",
+        # Only the browser holding the owner token may see or change the session.
+        "owner_token_hash": owner_token_hash,
         "phase": "lobby",  # lobby | designing | playing | finished
         "settings": default_settings(),
         "players": {},
@@ -86,8 +88,9 @@ def make_empty_session(session_id: str, name: str = "") -> dict:
 
 
 def new_session_id() -> str:
+    alphabet = string.ascii_lowercase + string.digits
     while True:
-        sid = "".join(random.choices(string.ascii_lowercase + string.digits, k=8))
+        sid = "".join(secrets.choice(alphabet) for _ in range(10))
         if sid not in sessions:
             return sid
 

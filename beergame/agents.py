@@ -170,9 +170,11 @@ def failure_kind(error: anthropic.APIError) -> tuple[str, bool]:
 
 
 class AgentRuntime:
-    """The Claude client, the call semaphore and the usage meter of one server process.
+    """The Claude clients, the call semaphore and the usage meter of one server process.
 
     Created in the app lifespan, so the semaphore belongs to the running event loop.
+    `api_key` is the server's key, given only if the access policy allows spending it.
+    Sessions may have their own key (BEERGAME_ALLOW_UI_KEY), held in memory only.
     """
 
     def __init__(self, *, api_key: Optional[str], model: str, max_output_tokens: int,
@@ -182,14 +184,13 @@ class AgentRuntime:
         self.fake = fake
         self.meter = meter
         self.semaphore = asyncio.Semaphore(MAX_CONCURRENT_CALLS)
-        self._client: Optional[anthropic.AsyncAnthropic] = None
-        if api_key:
-            self.set_api_key(api_key)
+        self._client: Optional[anthropic.AsyncAnthropic] = _new_client(api_key) if api_key else None
+        self._session_clients: dict[str, anthropic.AsyncAnthropic] = {}
 
     @classmethod
-    def from_env(cls) -> "AgentRuntime":
+    def from_env(cls, api_key: Optional[str] = None) -> "AgentRuntime":
         max_output_tokens = env_int("BEERGAME_MAX_OUTPUT_TOKENS", DEFAULT_MAX_OUTPUT_TOKENS)
-        return cls(api_key=os.environ.get("ANTHROPIC_API_KEY") or None,
+        return cls(api_key=api_key,
                    model=os.environ.get("BEERGAME_MODEL") or DEFAULT_MODEL,
                    max_output_tokens=max_output_tokens,
                    fake=env_flag("BEERGAME_FAKE_AI"),
@@ -198,16 +199,21 @@ class AgentRuntime:
 
     @property
     def available(self) -> bool:
-        """True when AI seats can play: fake mode, or a client with a key."""
+        """True when AI seats of any session can play: fake mode, or the server key."""
         return self.fake or self._client is not None
 
-    def set_api_key(self, api_key: str) -> None:
-        # The key is passed explicitly, so the SDK reads no credentials from the environment.
-        if self._client is None:
-            self._client = anthropic.AsyncAnthropic(
-                api_key=api_key, max_retries=MAX_RETRIES, timeout=REQUEST_TIMEOUT_SECONDS)
-        else:
-            self._client = self._client.with_options(api_key=api_key)
+    def available_for(self, session_id: str) -> bool:
+        return self.available or session_id in self._session_clients
+
+    async def set_session_key(self, session_id: str, api_key: str) -> None:
+        """Use `api_key` for this session's AI seats (kept in memory, never saved)."""
+        await self.forget_session(session_id)
+        self._session_clients[session_id] = _new_client(api_key)
+
+    async def forget_session(self, session_id: str) -> None:
+        client = self._session_clients.pop(session_id, None)
+        if client is not None:
+            await client.close()
 
     def game_meta(self) -> dict:
         """Which agent plays a game, stored with the game."""
@@ -221,12 +227,13 @@ class AgentRuntime:
         if self.fake:
             self.meter.record(session_id)
             return fake_decision(seat)
-        if self._client is None:
+        client = self._session_clients.get(session_id) or self._client
+        if client is None:
             raise AgentUnavailableError("no_key", FATAL_DETAILS["no_key"])
         role = seat.view["role"]
         async with self.semaphore:
             try:
-                response = await self._client.messages.create(
+                response = await client.messages.create(
                     model=self.model,
                     max_tokens=self.max_output_tokens,
                     system=system_prompt(role, seat.settings, seat.instructions),
@@ -255,16 +262,25 @@ class AgentRuntime:
         return fallback_decision(seat, kind)
 
     async def aclose(self) -> None:
-        if self._client is not None:
-            await self._client.close()
+        for client in [self._client, *self._session_clients.values()]:
+            if client is not None:
+                await client.close()
+        self._session_clients.clear()
+
+
+def _new_client(api_key: str) -> anthropic.AsyncAnthropic:
+    # The key is passed explicitly, so the SDK reads no credentials from the environment.
+    return anthropic.AsyncAnthropic(api_key=api_key, max_retries=MAX_RETRIES,
+                                    timeout=REQUEST_TIMEOUT_SECONDS)
 
 
 _runtime: Optional[AgentRuntime] = None
 
 
-def start_runtime() -> AgentRuntime:
+def start_runtime(api_key: Optional[str]) -> AgentRuntime:
+    """Create the runtime for this process; `api_key` is the server key if it may be used."""
     global _runtime
-    _runtime = AgentRuntime.from_env()
+    _runtime = AgentRuntime.from_env(api_key)
     return _runtime
 
 

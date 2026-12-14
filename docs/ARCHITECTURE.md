@@ -13,11 +13,69 @@ A FastAPI server with a vanilla JavaScript front end. `python server.py` starts 
 | `beergame/game.py` | The week loop for all teams, AI and human decisions, pause and resume, crash handling. |
 | `beergame/prompts.py` | Prompt v2 for the AI agents and the answer schema. |
 | `beergame/agents.py` | The Claude call per seat and week, error handling, the fake agent, `AgentRuntime`. |
-| `beergame/usage.py` | Metering of AI calls: tokens and estimated cost per session and per server process, capacity check. |
-| `beergame/api.py` | HTTP routes and the app lifespan. |
-| `beergame/ws.py` | WebSocket clients per session and broadcasting. |
+| `beergame/usage.py` | Metering of AI calls: tokens and estimated cost per session and per server process, reservations, capacity check. |
+| `beergame/access.py` | Who may do what: access code, owner tokens, player secrets, the sign-in rate limit, when the server key may be used. |
+| `beergame/limits.py` | Validation of everything a browser sends: settings with bounds, names, instructions, orders; the size and count limits. |
+| `beergame/views.py` | What each viewer gets: the full state for the instructor, a filtered state and filtered broadcasts for each student. |
+| `beergame/api.py` | HTTP routes, the app lifespan, the body size limit and error responses. |
+| `beergame/ws.py` | WebSocket clients per session, their sign-in message, and broadcasting through `views`. |
 | `beergame/results.py`, `export.py`, `teams.py` | Summaries and the game archive, CSV export, team formation. |
 | `static/` | The single-page front end (`index.html`, `js/`, `css/`) and the in-app guides. |
+
+## Access and limits
+
+### Who is who
+
+- **Instructor.** If `BEERGAME_ACCESS_CODE` is set, every instructor route needs it in
+  the `X-Access-Code` header (`POST /api/login` checks it for the sign-in screen). Ten
+  wrong codes within 10 minutes from one address block further tries with a 429. The
+  address is the peer, or the last `X-Forwarded-For` hop behind a proxy.
+- **Owner token.** Creating a session returns an owner token once; the server stores
+  only its SHA-256 hash. Every route that reads or changes the session as instructor
+  needs it in `X-Owner-Token`. `GET /api/sessions` lists only the sessions whose tokens
+  the browser sends in `X-Owner-Tokens` (comma separated). The browser keeps the tokens
+  in `localStorage`, so a session is visible in the browser that created it.
+- **Player secret.** Joining returns a player secret (hash stored). Every student action
+  sends it in `X-Player-Secret`; the player id comes from the secret, never from the
+  request body. Joining again under the same name works only with that secret.
+- **WebSocket.** A browser cannot set headers on a WebSocket, so the first message is
+  `{"owner_token", "access_code"}` or `{"player_secret"}`. The server checks the Origin
+  against the Host, answers `{"type": "ready"}`, and closes with 4401 on bad credentials
+  or 1008 for an unknown session.
+
+### What a student sees
+
+`views.state_for(viewer)` builds `/api/state` for each viewer. A student gets their own
+player, their own team, and during play only their teammates' shipments in transit (no
+stock, orders or costs of other seats, no other teams). After the game the student sees
+their team in full and the other teams' costs. `views.message_for` filters every
+broadcast the same way; message types not listed in `STUDENT_MESSAGES` (for example
+settings) never reach students. Game metadata, AI usage and pause reasons are for the
+instructor only.
+
+### The API key
+
+The key comes only from `ANTHROPIC_API_KEY` in the environment, and the server uses it
+only when `BEERGAME_ACCESS_CODE` is set or `BEERGAME_LOCAL=1` (a machine of one's own).
+A server with a key but no access code keeps AI off and says why, so a public
+deployment never spends the key for anonymous visitors. For self-hosting,
+`BEERGAME_ALLOW_UI_KEY=1` lets an instructor enter their own key at sign-in; it is held
+in memory for their sessions only and never saved or returned. `BEERGAME_FAKE_AI=1`
+needs no key. `GET /api/config` tells the front end whether AI is available and why
+not; without AI the human mode still works and the AI mode is greyed out.
+
+### Validation and limits
+
+`limits.validate_settings` accepts only known settings, each with type and bounds
+(rounds 1..`BEERGAME_MAX_ROUNDS`, lead time 1..4, costs 0..10 and so on); one bad value
+rejects the whole update with a 422. Settings change only in the lobby. Names are at
+most 40 characters without `<`, `>` or control characters; instructions at most
+`BEERGAME_MAX_PROMPT_CHARS` per role; orders whole numbers 0..200 for the open week.
+Request bodies over 64 KB get a 413. Counts: `BEERGAME_MAX_SESSIONS` (20),
+`BEERGAME_MAX_PLAYERS` per session (60), `BEERGAME_MAX_GAMES_PER_SESSION` (5). Routes
+that would wipe a running game answer 409. `/docs` and `/openapi.json` are off.
+
+Errors come back as `{"error": "<sentence for the user>"}` with the status code.
 
 ## A week
 
@@ -101,8 +159,13 @@ for tests and local demos. It is never on by default.
 event loop. `usage.UsageMeter` counts calls and tokens (from each response's `usage`)
 per session and for the process, and estimates cost from `BEERGAME_PRICE_IN_PER_MTOK`
 (default 1) and `BEERGAME_PRICE_OUT_PER_MTOK` (default 5) US dollars per million tokens.
-`check_capacity(projected_calls)` compares a planned game with `BEERGAME_MAX_AI_CALLS`
-(default 5000 per process) and the optional `BEERGAME_AI_BUDGET_USD`.
+Before an AI game begins, `game.begin_game` reserves its projected calls (weeks times
+seats) with `UsageMeter.reserve`. The reservation fails with a message for the
+instructor if the calls used plus all reservations would exceed `BEERGAME_MAX_AI_CALLS`
+(default 5000 per process) or the projected cost would exceed the optional
+`BEERGAME_AI_BUDGET_USD`. Each recorded call uses up one reserved call; the rest is
+released when the game ends. The instructor sees calls, tokens and the estimated cost of
+the session and what is left on the server (`views.ai_usage`).
 
 Each game stores `game_meta`: game number, play mode, model, `agent_version`,
 `prompt_version`, `max_output_tokens` and every team's instructions per role. The

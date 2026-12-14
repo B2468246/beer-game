@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Beer Game</title>
-<link rel="stylesheet" href="/static/css/style.css?v=31">
+<link rel="stylesheet" href="/static/css/style.css?v=32">
 </head>
 <body>
 
@@ -626,16 +626,23 @@
      PROFESSOR SCREENS
      ════════════════════════════════════════════════════════════ -->
 
-<!-- API Key Screen (professor) -->
+<!-- Sign-in Screen (instructor) -->
 <div class="screen" id="screen-setup">
     <div class="card" style="max-width:500px;margin:40px auto">
-        <h2>Professor Login</h2>
-        <div class="form-group">
-            <label>Anthropic API Key</label>
-            <input type="password" id="apiKeyInput" placeholder="sk-ant-..." onkeydown="if(event.key==='Enter')submitApiKey()">
-            <div class="hint">Required for AI agents. Stored in memory only — never written to disk.</div>
+        <h2>Instructor sign-in</h2>
+        <div class="form-group" id="accessCodeGroup">
+            <label for="accessCodeInput">Access code</label>
+            <input type="password" id="accessCodeInput" autocomplete="current-password" onkeydown="if(event.key==='Enter')submitSignIn()">
+            <div class="hint">The code you received for this demo. You do not need an API key.</div>
         </div>
-        <button class="btn btn-primary btn-lg" style="width:100%" onclick="submitApiKey()">Continue</button>
+        <div class="form-group" id="apiKeyGroup" style="display:none">
+            <label for="apiKeyInput">Your Anthropic API key (optional)</label>
+            <input type="password" id="apiKeyInput" placeholder="sk-ant-..." autocomplete="off" onkeydown="if(event.key==='Enter')submitSignIn()">
+            <div class="hint">Used only for the sessions you open in this tab. The server keeps it in memory and never saves it. Leave it empty to play the human mode.</div>
+        </div>
+        <p class="hint mb-12" id="signInAiNote"></p>
+        <p class="mb-12" id="signInError" role="alert" style="color:var(--accent-dark)"></p>
+        <button class="btn btn-primary btn-lg" style="width:100%" onclick="submitSignIn()">Continue</button>
     </div>
 </div>
 
@@ -732,6 +739,7 @@
                         <button id="mode-human" class="btn btn-outline" onclick="setPlayMode('human')" style="flex:1">🧑 Human Players</button>
                     </div>
                     <div class="hint mt-4" id="playModeHint">AI agents decide orders based on strategies designed by students.</div>
+                    <div class="hint mt-4 ai-usage"></div>
                 </div>
                 <div class="divider"></div>
                 <div class="settings-grid">
@@ -820,7 +828,7 @@
         <div class="progress-bar"><div class="fill" id="lockInBar" style="width:0%"></div></div>
         <div class="progress-text mt-12" id="profReadyProgress">Ready to start: 0 / 0</div>
         <div class="mt-16" id="teamsOverview"></div>
-        <button class="btn btn-green btn-lg mt-20" id="beginBtn" onclick="beginGame()" disabled style="width:100%">Begin Game (Professor Override)</button>
+        <button class="btn btn-green btn-lg mt-20" id="beginBtn" onclick="beginGame()" disabled style="width:100%">Begin game</button>
     </div>
 </div>
 
@@ -840,6 +848,7 @@
         </div>
         <div class="progress-bar"><div class="fill" id="roundBar" style="width:0%"></div></div>
         <div id="leaderboard" class="mt-16"></div>
+        <p class="hint mt-12 ai-usage"></p>
     </div>
 </div>
 
@@ -866,8 +875,9 @@
     <div class="flex gap-16 mt-20">
         <button class="btn btn-primary" onclick="restartGame()">Restart (Same Teams)</button>
         <button class="btn btn-outline" onclick="newGame()">New Game (Reshuffle)</button>
-        <button class="btn btn-outline" onclick="window.open('/api/export-csv?session_id=' + encodeURIComponent(APP.sessionId || ''), '_blank')">📥 Export CSV</button>
+        <button class="btn btn-outline" onclick="exportCsv()">Export CSV</button>
     </div>
+    <p class="hint mt-12 ai-usage"></p>
 </div>
 
 <!-- ════════════════════════════════════════════════════════════
@@ -880,7 +890,7 @@
         <h2>Join the Beer Game</h2>
         <p class="text-muted mb-20">Enter your name to join the session.</p>
         <div class="form-group">
-            <input type="text" id="playerNameInput" placeholder="Your name" style="text-align:center;font-size:18px" onkeydown="if(event.key==='Enter')joinGame()">
+            <input type="text" id="playerNameInput" placeholder="Your name" aria-label="Your name" maxlength="40" style="text-align:center;font-size:18px" onkeydown="if(event.key==='Enter')joinGame()">
         </div>
         <button class="btn btn-primary btn-lg" style="width:100%" onclick="joinGame()">Join</button>
         <div id="joinPlayerCount" class="text-muted mt-12"></div>
@@ -894,8 +904,7 @@
         <p style="font-size:18px;margin-top:8px">players joined</p>
         <p class="mt-16" style="font-size:16px">Welcome, <strong id="welcomeName"></strong>!</p>
         <p class="mt-8" style="font-size:14px;color:var(--text-light)" id="gamesRemainingInfo"></p>
-        <button class="btn btn-primary btn-lg mt-20" id="studentStartBtn" onclick="studentStartGame()" style="width:100%;display:none">Start Game Now</button>
-        <p class="text-muted mt-12 pulse" id="waitingHint">Waiting for more players<span class="waiting-dots"></span></p>
+        <p class="text-muted mt-12 pulse" id="waitingHint">Waiting for your instructor to start the game<span class="waiting-dots"></span></p>
     </div>
 </div>
 
@@ -924,12 +933,12 @@
     <div class="card" style="text-align:center;max-width:500px;margin:60px auto">
         <div style="font-size:48px;margin-bottom:12px">&#9989;</div>
         <h2>Strategies Locked In!</h2>
-        <p class="text-muted mt-8">Press <strong>Ready</strong> when you want the game to start. The game begins once <em>every</em> player is ready.</p>
+        <p class="text-muted mt-8">Press <strong>Ready</strong> when you are done. Your instructor begins the game.</p>
         <div class="progress-text mt-16" id="lockWaitProgress">0 / 0 locked in</div>
         <div class="progress-text mt-8" id="readyProgress">0 / 0 ready</div>
-        <button class="btn btn-primary btn-lg mt-20" id="readyBtn" style="width:100%" onclick="pressReady()">I'm Ready &mdash; Start Game</button>
+        <button class="btn btn-primary btn-lg mt-20" id="readyBtn" style="width:100%" onclick="pressReady()">I'm ready</button>
         <button class="btn btn-outline btn-sm mt-12" style="width:100%" onclick="unlockStrategies()">&larr; Back &mdash; edit my strategies</button>
-        <p class="text-muted mt-12" id="readyHint" style="display:none">Waiting for the others<span class="waiting-dots"></span></p>
+        <p class="text-muted mt-12" id="readyHint" style="display:none">Waiting for your instructor to begin the game<span class="waiting-dots"></span></p>
     </div>
 </div>
 
@@ -1581,8 +1590,7 @@
     <div class="card" style="text-align:center">
         <h2>Game Over!</h2>
         <div id="studentFinalRank" class="mt-12"></div>
-        <button class="btn btn-primary btn-lg mt-20" id="studentPlayAgainBtn" onclick="studentPlayAgain()" style="display:none">Play Another Game</button>
-        <p class="text-muted mt-8" id="studentPlayAgainHint"></p>
+        <p class="text-muted mt-12">Your instructor decides whether you play another game.</p>
     </div>
     <div class="card mt-16" id="studentPrizesCard" style="display:none">
         <h2>&#127942; Prizes</h2>
@@ -1639,15 +1647,15 @@
 </div>
 
 
-<script src="/static/js/core.js?v=31"></script>
-<script src="/static/js/ws.js?v=31"></script>
-<script src="/static/js/sessions.js?v=31"></script>
-<script src="/static/js/lobby.js?v=31"></script>
-<script src="/static/js/results.js?v=31"></script>
-<script src="/static/js/team-summary.js?v=31"></script>
-<script src="/static/js/student.js?v=31"></script>
-<script src="/static/js/board.js?v=31"></script>
-<script src="/static/js/charts.js?v=31"></script>
-<script src="/static/js/main.js?v=31"></script>
+<script src="/static/js/core.js?v=32"></script>
+<script src="/static/js/ws.js?v=32"></script>
+<script src="/static/js/sessions.js?v=32"></script>
+<script src="/static/js/lobby.js?v=32"></script>
+<script src="/static/js/results.js?v=32"></script>
+<script src="/static/js/team-summary.js?v=32"></script>
+<script src="/static/js/student.js?v=32"></script>
+<script src="/static/js/board.js?v=32"></script>
+<script src="/static/js/charts.js?v=32"></script>
+<script src="/static/js/main.js?v=32"></script>
 </body>
 </html>

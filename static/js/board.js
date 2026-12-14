@@ -237,7 +237,13 @@ function renderGameBoard(roleData, round, totalRounds, teamsSummary) {
         if (labelEl) {
             const displayName = s === 'Manufacturer' ? 'Factory' : s;
             const pName = playerNames[s] || '';
-            labelEl.innerHTML = `${displayName}${pName ? ' <tspan class="player">\u00B7 ' + pName + '</tspan>' : ''}`;
+            labelEl.textContent = pName ? `${displayName} ` : displayName;
+            if (pName) {
+                const tspan = document.createElementNS(SVG_NS, 'tspan');
+                tspan.setAttribute('class', 'player');
+                tspan.textContent = `\u00B7 ${pName}`;
+                labelEl.appendChild(tspan);
+            }
         }
     });
 

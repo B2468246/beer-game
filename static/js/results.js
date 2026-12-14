@@ -28,6 +28,26 @@ async function resumeGame() {
     if (r && r.error) alert(r.error);
 }
 
+// Instructor: AI calls, tokens and estimated cost of this session, and what is left on
+// the server. Shown in every element with class "ai-usage".
+function renderAiUsage(usage) {
+    if (!usage || APP.isStudent) return;
+    if (APP.ai && !APP.ai.available && usage.session.calls === 0) {
+        document.querySelectorAll('.ai-usage').forEach(el => { el.textContent = ''; });
+        return;
+    }
+    const fmt = n => Number(n).toLocaleString('en-US');
+    const { session, limits } = usage;
+    let text = `AI usage in this session: ${fmt(session.calls)} calls, ` +
+        `${fmt(session.input_tokens)} input and ${fmt(session.output_tokens)} output tokens, ` +
+        `about $${session.estimated_cost_usd.toFixed(2)}. ` +
+        `Left on this server: ${fmt(limits.calls_left)} of ${fmt(limits.max_calls)} calls`;
+    if (limits.budget_usd != null) {
+        text += `, $${limits.budget_left_usd.toFixed(2)} of the $${limits.budget_usd.toFixed(2)} budget`;
+    }
+    document.querySelectorAll('.ai-usage').forEach(el => { el.textContent = text + '.'; });
+}
+
 // Weeks in which an AI seat could not decide and ordered its incoming order instead.
 function fallbackBadge(rounds) {
     const n = (rounds || []).filter(rd => rd.ai_fallback).length;
@@ -39,6 +59,7 @@ function handleRoundComplete(msg) {
     if (!APP.isStudent) {
         renderLeaderboard(msg.teams);
         updateRoundProgress(msg.round, msg.total_rounds);
+        renderAiUsage(msg.ai_usage);
     } else {
         updateStudentPlaying(msg);
     }
@@ -72,8 +93,8 @@ function renderLeaderboard(teams) {
         return `<div class="leaderboard-item" onclick="(this.nextElementSibling||{}).classList && this.nextElementSibling.classList.toggle('open')">
             <div class="lb-rank ${rankClass}">${i+1}</div>
             <div class="lb-info">
-                <div class="team-name">${team.name}</div>
-                <div class="team-members">${team.roles.map(r => r.player_name).join(' · ')}</div>
+                <div class="team-name">${escapeHtml(team.name)}</div>
+                <div class="team-members">${team.roles.map(r => escapeHtml(r.player_name)).join(' · ')}</div>
             </div>
             <div class="lb-cost">${teamScore(team).toFixed(2)}<span class="unit">EUR Total</span></div>
         </div>
@@ -93,8 +114,8 @@ function renderPrizes(prizes, containerId, cardId) {
         <div class="role-winner-card">
             <span class="role-badge ${p.role}">${p.role}</span>
             <div class="winner-info">
-                <div class="winner-name">${p.player_name}</div>
-                <div class="winner-team">${p.team_name}</div>
+                <div class="winner-name">${escapeHtml(p.player_name)}</div>
+                <div class="winner-team">${escapeHtml(p.team_name)}</div>
             </div>
             <div class="winner-cost">${p.scored_cost.toFixed(2)}</div>
         </div>`).join('');
@@ -103,8 +124,8 @@ function renderPrizes(prizes, containerId, cardId) {
             <div class="medal">🏆</div>
             <div class="info">
                 <div class="label">Champion Team</div>
-                <div class="team">${bt.team_name}</div>
-                <div class="members">${(bt.player_names||[]).join(' · ')}</div>
+                <div class="team">${escapeHtml(bt.team_name)}</div>
+                <div class="members">${(bt.player_names || []).map(escapeHtml).join(' · ')}</div>
             </div>
             <div class="cost">${bt.scored_cost.toFixed(2)}<span class="unit">EUR Total</span></div>
         </div>
@@ -188,8 +209,10 @@ function buildAllGamesData(stateData, currentTeams) {
     const history = stateData.game_history || [];
     // Historical games
     for (const entry of history) {
-        const rd = entry.rounds_data && APP.teamId ? entry.rounds_data[APP.teamId] : null;
-        const ts = (entry.teams_summary || []).find(t => t.id === APP.teamId);
+        // Teams can be reshuffled between games: the server names the student's team.
+        const teamId = entry.own_team_id || APP.teamId;
+        const rd = entry.rounds_data && teamId ? entry.rounds_data[teamId] : null;
+        const ts = (entry.teams_summary || []).find(t => t.id === teamId);
         if (rd || ts) {
             games.push({
                 gameNum: entry.game_num || (games.length + 1),
@@ -293,8 +316,8 @@ function renderFinalResults(teams) {
         return `<div class="leaderboard-item" onclick="(this.nextElementSibling||{}).classList && this.nextElementSibling.classList.toggle('open')">
             <div class="lb-rank ${rankClass}">${i+1}</div>
             <div class="lb-info">
-                <div class="team-name">${team.name}</div>
-                <div class="team-members">${team.roles.map(r => r.player_name).join(' · ')}</div>
+                <div class="team-name">${escapeHtml(team.name)}</div>
+                <div class="team-members">${team.roles.map(r => escapeHtml(r.player_name)).join(' · ')}</div>
             </div>
             <div class="lb-cost">${teamScore(team).toFixed(2)}<span class="unit">EUR Total</span></div>
         </div>
@@ -304,14 +327,45 @@ function renderFinalResults(teams) {
     }).join('');
 }
 
-async function restartGame() { await api('/api/restart', {}); }
-async function newGame() { await api('/api/new-game', {}); }
+async function restartGame() {
+    const r = await api('/api/restart', {});
+    if (r.error) alert(r.error);
+}
+async function newGame() {
+    const r = await api('/api/new-game', {});
+    if (r.error) alert(r.error);
+}
 async function kickAllPlayers() {
-    const count = document.querySelectorAll('#playerList .player-item').length;
+    const count = document.querySelectorAll('#playerList .player-chip').length;
     const msg = count > 0
-        ? `This will kick ALL ${count} player(s) and wipe the session.\n\nType RESET to confirm:`
-        : `This will wipe the session.\n\nType RESET to confirm:`;
+        ? `This will remove all ${count} player(s) and clear the session.\n\nType RESET to confirm:`
+        : `This will clear the session.\n\nType RESET to confirm:`;
     const answer = prompt(msg);
     if (answer !== 'RESET') return;
-    await api('/api/kick-all', {});
+    const r = await api('/api/kick-all', {});
+    if (r.error) alert(r.error);
+}
+
+// The CSV needs the owner token, so it is fetched and then saved as a file.
+async function exportCsv() {
+    let resp;
+    try {
+        resp = await fetch(urlWithSession('/api/export-csv'), { headers: authHeaders(APP.sessionId) });
+    } catch (e) {
+        alert('The server cannot be reached. Please try again.');
+        return;
+    }
+    if (!resp.ok) {
+        const data = await resp.json().catch(() => ({}));
+        alert(data.error || `The export failed (${resp.status}).`);
+        return;
+    }
+    const url = URL.createObjectURL(await resp.blob());
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'beer_game_results.csv';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
 }

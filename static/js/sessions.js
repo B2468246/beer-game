@@ -1,15 +1,7 @@
-// Instructor: API key, sessions list, context menu and finished-session overview.
+// Instructor: sessions list, context menu and finished-session overview.
 // Classic script: functions are global so inline onclick handlers can call them.
 
-// ── Professor: API key + sessions browser ──────────────
-async function submitApiKey() {
-    const key = document.getElementById('apiKeyInput').value.trim();
-    if (!key) { alert('Please paste your API key.'); return; }
-    const r = await api('/api/api-key', { api_key: key }, { noSession: true });
-    if (r.error) { alert(r.error); return; }
-    await showSessionsScreen();
-}
-
+// ── Professor: sessions browser ────────────────────────
 async function showSessionsScreen() {
     showScreen('screen-prof-sessions');
     await refreshSessionsList();
@@ -21,15 +13,24 @@ async function backToSessions() {
     try { if (APP.ws) { APP.ws.close(); } } catch (e) {}
     APP.ws = null;
     APP.sessionId = null;
-    try { localStorage.removeItem('beer_prof_session'); } catch (e) {}
     await showSessionsScreen();
 }
 
+// The server lists only the sessions whose owner tokens this browser holds.
 async function refreshSessionsList() {
-    const r = await fetch('/api/sessions').then(r => r.json()).catch(() => ({sessions: []}));
+    const tokens = ownerTokens();
+    const r = await api('/api/sessions', null, {
+        noSession: true, headers: { 'X-Owner-Tokens': Object.values(tokens).join(',') },
+    });
+    if (r.status === 401 || r.status === 429) { signOut(r.error); return; }
     const list = document.getElementById('sessionsList');
     const empty = document.getElementById('noSessionsMsg');
     const items = r.sessions || [];
+    if (!r.error) {
+        // Forget tokens of sessions the server no longer has (deleted, or a restart).
+        const known = new Set(items.map(s => s.session_id));
+        Object.keys(tokens).filter(sid => !known.has(sid)).forEach(forgetOwnerToken);
+    }
     if (!items.length) {
         list.innerHTML = '';
         empty.style.display = '';
@@ -37,7 +38,7 @@ async function refreshSessionsList() {
     }
     empty.style.display = 'none';
     list.innerHTML = items.map(s => {
-        const phaseLabel = ({lobby:'Lobby', designing:'Designing', playing:'Playing', finished:'Finished'})[s.phase] || s.phase;
+        const phaseLabel = ({lobby:'Lobby', designing:'Designing', playing:'Playing', finished:'Finished'})[s.phase] || escapeHtml(s.phase);
         const phaseClass = `phase-${s.phase || 'lobby'}`;
         const updated = s.updated_at ? new Date(s.updated_at * 1000).toLocaleString() : '';
         return `<div class="session-item" data-sid="${s.session_id}"
@@ -69,24 +70,31 @@ function closeCreateSessionDialog() {
 
 async function confirmCreateSession() {
     const name = document.getElementById('newSessionName').value.trim();
-    const r = await api('/api/sessions', {
-        name,
-    }, { noSession: true });
+    const body = { name };
+    if (APP.uiKey) body.api_key = APP.uiKey;
+    const r = await api('/api/sessions', body, { noSession: true });
+    if (r.status === 401 || r.status === 429) { closeCreateSessionDialog(); signOut(r.error); return; }
     if (r.error) { alert(r.error); return; }
+    saveOwnerToken(r.session_id, r.owner_token);
     closeCreateSessionDialog();
-    APP.sessionId = r.session_id;
-    try { localStorage.setItem('beer_prof_session', APP.sessionId); } catch (e) {}
-    initLobby();
-    connectWS();
-    showScreen('screen-lobby');
+    await openSession(r.session_id);
 }
 
 async function openSession(sid) {
     APP.sessionId = sid;
-    try { localStorage.setItem('beer_prof_session', sid); } catch (e) {}
+    let s = await fetchState();
+    if (s.status === 401 || s.status === 429) { signOut(s.error); return; }
+    if (s.status === 403 || s.status === 404) { handleSessionGone(); return; }
+    if (s.error) { alert(s.error); return; }
+    // Self-hosting: a key entered at sign-in also serves sessions created before it.
+    if (!s.ai.available && APP.uiKey) {
+        const r = await api('/api/api-key', { api_key: APP.uiKey });
+        if (r.error) alert(r.error);
+        else s = await fetchState();
+    }
+    APP.ai = s.ai;
+    renderAiUsage(s.ai_usage);
     connectWS();
-    const s = await fetchState();
-    if (!s || s.error || !s.phase) { handleSessionGone(); return; }
     if (s.phase === 'finished') {
         renderSessionOverview(s);
         showScreen('screen-prof-overview');
@@ -105,8 +113,8 @@ async function openSession(sid) {
 
 function backToSessionsList() {
     APP.sessionId = null;
-    try { localStorage.removeItem('beer_prof_session'); } catch (e) {}
     try { if (APP.ws) APP.ws.close(); } catch (e) {}
+    APP.ws = null;
     showSessionsScreen();
 }
 
@@ -146,8 +154,10 @@ async function ctxDeleteSession() {
     hideSessionCtxMenu();
     const ok = confirm('Permanently delete this session? This cannot be undone.');
     if (!ok) return;
-    const r = await fetch(`/api/sessions/${encodeURIComponent(sid)}`, { method: 'DELETE' }).then(r => r.json());
-    if (r && r.error) { alert(r.error); return; }
+    const r = await api(`/api/sessions/${encodeURIComponent(sid)}`, null,
+                        { method: 'DELETE', noSession: true, sessionId: sid });
+    if (r.error) { alert(r.error); return; }
+    forgetOwnerToken(sid);
     if (APP.sessionId === sid) APP.sessionId = null;
     refreshSessionsList();
 }
@@ -162,7 +172,7 @@ function renderSessionOverview(s) {
     body.innerHTML = teams.map((team, i) => {
         const rankClass = i === 0 ? 'gold' : i === 1 ? 'silver' : i === 2 ? 'bronze' : 'other';
         const roleSummary = team.roles.map(r =>
-            `<span class="role-badge ${r.role}">${r.role}</span> ${r.player_name} <span class="text-muted">(${roleScore(r).toFixed(2)})</span>`
+            `<span class="role-badge ${r.role}">${r.role}</span> ${escapeHtml(r.player_name)} <span class="text-muted">(${roleScore(r).toFixed(2)})</span>`
         ).join(' · ');
         return `<div class="overview-team">
             <div class="overview-team-head" onclick="toggleOverviewTeam('${team.id}')">

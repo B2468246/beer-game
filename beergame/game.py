@@ -8,21 +8,21 @@ import logging
 import time
 from typing import Optional
 
-from . import agents
+from . import access, agents, views
 from .agents import AgentUnavailableError, Seat
 from .config import HUMAN_ORDER_TIMEOUT_SECONDS, ROLES, WEEK_PAUSE_SECONDS
 from .engine import (bullwhip, displayed_incoming, generate_demand_sequence, new_team_state,
                      place_orders, seat_view, stage_demands, start_week)
 from .results import compute_prizes, get_cumulative_teams_summary, get_teams_summary
 from .store import bound_session, current_session_id, save_state, state
+from .teams import team_sizes
 from .ws import broadcast
 
 log = logging.getLogger("beergame.game")
 
-NO_AI_DETAIL = ("AI agents are not available: no Anthropic API key is set. "
-                "Enter a key before starting an AI game.")
 GAME_CRASHED_DETAIL = ("The game stopped because of an unexpected server error. "
                        "The weeks played so far are kept.")
+GAME_STILL_RUNNING = "The previous game is still finishing. Try again in a moment."
 
 # Human mode: orders submitted for the open week, {session_id: {team_id: {role: order}}},
 # and the event that fires once every role of every team has submitted.
@@ -34,14 +34,53 @@ running_games: dict[str, asyncio.Task] = {}
 resume_events: dict[str, asyncio.Event] = {}
 
 
-async def begin_game():
-    """Move from designing to playing and start the week loop in the background."""
+def is_human_game() -> bool:
+    return state["settings"]["play_mode"] == "human"
+
+
+def projected_ai_calls(team_count: int) -> int:
+    """AI calls a game needs at most: one per AI seat and week."""
+    return 0 if is_human_game() else team_count * len(ROLES) * state["settings"]["rounds"]
+
+
+def no_more_games() -> Optional[str]:
+    """Why no further game can begin in this session, or None."""
+    total = state["settings"]["total_games"]
+    if views.games_played() >= total:
+        return (f"All {total} game{'s' if total != 1 else ''} of this session have been played. "
+                "Create a new session to play more.")
+    return None
+
+
+def cannot_start(player_count: int) -> Optional[str]:
+    """Why a game with `player_count` players cannot start now, or None (no state change)."""
+    if is_human_game():
+        return no_more_games()
+    if not agents.runtime().available_for(current_session_id.get()):
+        return access.policy().ai_unavailable_reason()
+    calls = projected_ai_calls(len(team_sizes(player_count)))
+    return no_more_games() or agents.runtime().meter.check_capacity(calls)
+
+
+async def begin_game() -> Optional[str]:
+    """Move from designing to playing and start the week loop in the background.
+
+    Returns why the game cannot begin, or None. An AI game first reserves its projected
+    AI calls; the loop releases what is left when it ends.
+    """
+    sid = current_session_id.get()
     if state["phase"] != "designing":
-        return
-    is_human = state["settings"].get("play_mode") == "human"
-    if not is_human and not agents.runtime().available:
-        await broadcast({"type": "error", "message": "no_api_key", "detail": NO_AI_DETAIL})
-        return
+        return "The game can begin only after the design phase."
+    task = running_games.get(sid)
+    if task is not None and not task.done():
+        return GAME_STILL_RUNNING
+    refusal = cannot_start(len(state["players"]))
+    if refusal is None and not is_human_game():
+        refusal = agents.runtime().meter.reserve(sid, projected_ai_calls(len(state["teams"])))
+    if refusal:
+        return refusal
+
+    is_human = is_human_game()
     state["phase"] = "playing"
     state["pause"] = None
     state["game_error"] = None
@@ -53,10 +92,10 @@ async def begin_game():
     save_state()
 
     await broadcast({"type": "game_begin", "total_rounds": state["settings"]["rounds"],
-                     "play_mode": state["settings"].get("play_mode", "ai")})
+                     "play_mode": state["settings"]["play_mode"]})
 
-    sid = current_session_id.get()
     running_games[sid] = asyncio.create_task(_run_in_session(sid))
+    return None
 
 
 def _instructions(team: dict, role: str) -> str:
@@ -90,6 +129,7 @@ async def _run_in_session(sid: str):
             await broadcast({"type": "error", "message": "game_crashed",
                              "detail": GAME_CRASHED_DETAIL})
         finally:
+            agents.runtime().meter.release(sid)
             if running_games.get(sid) is asyncio.current_task():
                 del running_games[sid]
 
@@ -130,7 +170,7 @@ async def run_game():
         team_states[team["id"]] = new_team_state(settings)
         state["rounds_data"][team["id"]] = {role: [] for role in ROLES}
 
-    is_human = settings.get("play_mode") == "human"
+    is_human = is_human_game()
 
     for week in range(1, n_rounds + 1):
         state["current_round"] = week
@@ -148,6 +188,7 @@ async def run_game():
             "round": week,
             "total_rounds": n_rounds,
             "teams": get_teams_summary(),
+            "ai_usage": views.ai_usage(),
         })
         await asyncio.sleep(WEEK_PAUSE_SECONDS)
 
@@ -320,21 +361,25 @@ def _human_decisions(submitted: dict, demands: dict) -> tuple[dict, dict]:
     return orders, notes
 
 
-async def submit_human_order(player_id: str, team_id: str, role: str,
-                             order: int) -> Optional[dict]:
-    """Store a human order for the open week. Returns None if no week is open."""
-    sid = current_session_id.get()
-    if sid not in pending_human_orders:
+def open_week() -> Optional[int]:
+    """The week whose human orders are being collected, or None."""
+    if current_session_id.get() not in pending_human_orders:
         return None
+    return state["current_round"]
 
+
+async def submit_human_order(team_id: str, role: str, order: int) -> dict:
+    """Store a checked human order for the open week (see api.submit_order).
+
+    A seat may change its order until the week closes; it is counted once.
+    """
+    sid = current_session_id.get()
     pending_human_orders[sid].setdefault(team_id, {})[role] = order
     expected = len(state["teams"]) * len(ROLES)
     received = sum(len(roles) for roles in pending_human_orders[sid].values())
 
     await broadcast({
         "type": "order_submitted",
-        "player_id": player_id,
-        "role": role,
         "orders_received": received,
         "orders_expected": expected,
     })

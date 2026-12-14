@@ -1,4 +1,8 @@
-"""Helpers that drive the app through its HTTP API, like a browser would."""
+"""Helpers that drive the app through its HTTP API, like a browser would.
+
+The helpers remember the owner token of every session they create and the secret of
+every player they join, and send them like the browser does.
+"""
 
 import json
 import re
@@ -8,6 +12,27 @@ import httpx2
 
 ROLES = ["Retailer", "Wholesaler", "Distributor", "Manufacturer"]
 DUMMY_KEY = "sk-ant-dummy-local-test"
+
+owner_tokens: dict[str, str] = {}    # session id -> owner token
+player_secrets: dict[str, str] = {}  # player id -> player secret
+
+
+def as_instructor(sid: str) -> dict:
+    return {"X-Owner-Token": owner_tokens[sid]}
+
+
+def as_player(player_id: str) -> dict:
+    return {"X-Player-Secret": player_secrets[player_id]}
+
+
+def instructor_post(client, sid: str, path: str, body: dict = None):
+    return client.post(path, params={"session_id": sid}, json=body or {},
+                       headers=as_instructor(sid))
+
+
+def player_post(client, sid: str, player_id: str, path: str, body: dict = None):
+    return client.post(path, params={"session_id": sid}, json=body or {},
+                       headers=as_player(player_id))
 
 
 def fixed_order_table(weeks: int) -> dict:
@@ -20,27 +45,28 @@ def fixed_order_table(weeks: int) -> dict:
 
 
 def create_session(client, **settings) -> str:
-    response = client.post(
-        "/api/sessions",
-        json={"api_key": DUMMY_KEY, "name": "test", "settings": settings},
-    )
+    response = client.post("/api/sessions", json={"name": "test", "settings": settings})
     assert response.status_code == 200, response.text
-    return response.json()["session_id"]
+    sid = response.json()["session_id"]
+    owner_tokens[sid] = response.json()["owner_token"]
+    return sid
 
 
-def join_players(client, sid: str, count: int) -> list[str]:
+def join_players(client, sid: str, count: int, prefix: str = "Student") -> list[str]:
     player_ids = []
     for i in range(count):
         response = client.post(
-            "/api/join", params={"session_id": sid}, json={"name": f"Student {i + 1}"}
+            "/api/join", params={"session_id": sid}, json={"name": f"{prefix} {i + 1}"}
         )
         assert response.status_code == 200, response.text
         player_ids.append(response.json()["player_id"])
+        player_secrets[player_ids[-1]] = response.json()["player_secret"]
     return player_ids
 
 
-def get_state(client, sid: str) -> dict:
-    response = client.get("/api/state", params={"session_id": sid})
+def get_state(client, sid: str, player_id: str = None) -> dict:
+    headers = as_player(player_id) if player_id else as_instructor(sid)
+    response = client.get("/api/state", params={"session_id": sid}, headers=headers)
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -59,7 +85,7 @@ def wait_for_state(client, sid: str, predicate, timeout: float = 20.0) -> dict:
 
 
 def start(client, sid: str) -> dict:
-    response = client.post("/api/start", params={"session_id": sid}, json={})
+    response = instructor_post(client, sid, "/api/start")
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -78,21 +104,13 @@ def submit_week(client, sid: str, team: dict, week: int, orders: dict) -> None:
     """Wait until `week` is open for orders, then submit every role's order."""
     wait_for_state(client, sid, lambda s: s["phase"] == "playing" and s["current_round"] == week)
     for role in ROLES:
-        response = client.post(
-            "/api/submit-order",
-            params={"session_id": sid},
-            json={
-                "player_id": team["role_map"][role],
-                "team_id": team["id"],
-                "role": role,
-                "order": orders[(role, week)],
-            },
-        )
+        response = player_post(client, sid, team["role_map"][role], "/api/submit-order",
+                               {"role": role, "round": week, "order": orders[(role, week)]})
         assert response.status_code == 200, response.text
 
 
 def start_ai_game(client, sid: str, instructions: dict = None) -> dict:
-    """Join four players, lock in their instructions ({role: text}), press Ready.
+    """Join four players, lock in their instructions ({role: text}), press Ready, begin.
 
     Returns the one team; the game then runs in the background.
     """
@@ -100,12 +118,13 @@ def start_ai_game(client, sid: str, instructions: dict = None) -> dict:
     player_ids = join_players(client, sid, 4)
     team = start(client, sid)["teams"][0]
     role_of = {pid: role for role, pid in team["role_map"].items()}
-    params = {"session_id": sid}
     for pid in player_ids:
         role = role_of[pid]
-        body = {"player_id": pid, "custom_prompts": {role: instructions.get(role, "")}}
-        assert client.post("/api/lock-in", params=params, json=body).status_code == 200
-        assert client.post("/api/ready", params=params, json={"player_id": pid}).status_code == 200
+        body = {"custom_prompts": {role: instructions.get(role, "")}}
+        assert player_post(client, sid, pid, "/api/lock-in", body).status_code == 200
+        assert player_post(client, sid, pid, "/api/ready").status_code == 200
+    response = instructor_post(client, sid, "/api/begin")
+    assert response.status_code == 200, response.text
     return team
 
 

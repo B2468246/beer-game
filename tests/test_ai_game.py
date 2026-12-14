@@ -3,8 +3,9 @@
 import csv
 import io
 
-from support import (ROLES, answer, api_error, create_session, get_state, play_ai_game, seat_of,
-                     start_ai_game, table_responder, team_records, wait_for_state)
+from support import (DUMMY_KEY, ROLES, answer, api_error, as_instructor, create_session, get_state,
+                     instructor_post, play_ai_game, seat_of, start_ai_game, table_responder,
+                     team_records, wait_for_state)
 
 INSTRUCTIONS = {"Retailer": "Order what the customer orders.",
                 "Wholesaler": "Keep 4 extra units.", "Distributor": "", "Manufacturer": ""}
@@ -33,7 +34,7 @@ def test_fatal_error_pauses_until_the_instructor_resumes(client, fake_anthropic)
     assert "Resume" in paused["pause"]["detail"]
 
     broken["key"] = False
-    assert client.post("/api/resume", params={"session_id": sid}).status_code == 200
+    assert instructor_post(client, sid, "/api/resume").status_code == 200
     final = wait_for_state(client, sid, lambda s: s["phase"] == "finished")
 
     records = team_records(final)
@@ -42,7 +43,7 @@ def test_fatal_error_pauses_until_the_instructor_resumes(client, fake_anthropic)
     assert not any(week["ai_fallback"] for role in ROLES for week in records[role])
     # 24 decisions plus the one rejected call, which the SDK does not retry.
     assert len(fake_anthropic.requests) == 6 * 4 + 1
-    assert client.post("/api/resume", params={"session_id": sid}).status_code == 400
+    assert instructor_post(client, sid, "/api/resume").status_code == 409
 
 
 def test_spend_limit_pauses_the_game(client, fake_anthropic):
@@ -57,7 +58,7 @@ def test_spend_limit_pauses_the_game(client, fake_anthropic):
     assert paused["rounds_data"] and not any(team_records(paused).values())
 
     fake_anthropic.responder = table_responder(constant_orders(3))
-    client.post("/api/resume", params={"session_id": sid})
+    instructor_post(client, sid, "/api/resume")
     assert wait_for_state(client, sid, lambda s: s["phase"] == "finished")
 
 
@@ -83,10 +84,7 @@ def test_transient_failure_falls_back_to_the_incoming_order(client, fake_anthrop
 
 def test_fake_ai_plays_without_a_key_or_network(start_app, fake_anthropic):
     client = start_app(BEERGAME_FAKE_AI="1")
-    response = client.post("/api/sessions", json={"name": "demo",
-                                                  "settings": {"rounds": 36, "play_mode": "ai"}})
-    assert response.status_code == 200, response.text
-    sid = response.json()["session_id"]
+    sid = create_session(client, rounds=36, play_mode="ai")
 
     final = play_ai_game(client, sid)
 
@@ -99,7 +97,8 @@ def test_fake_ai_plays_without_a_key_or_network(start_app, fake_anthropic):
 
 
 def test_game_records_agent_version_instructions_and_usage(start_app, fake_anthropic):
-    client = start_app(BEERGAME_PRICE_IN_PER_MTOK="2", BEERGAME_PRICE_OUT_PER_MTOK="10")
+    client = start_app(ANTHROPIC_API_KEY=DUMMY_KEY, BEERGAME_LOCAL="1",
+                       BEERGAME_PRICE_IN_PER_MTOK="2", BEERGAME_PRICE_OUT_PER_MTOK="10")
     fake_anthropic.responder = table_responder(constant_orders(4))
     sid = create_session(client, rounds=4, play_mode="ai")
 
@@ -115,7 +114,7 @@ def test_game_records_agent_version_instructions_and_usage(start_app, fake_anthr
     assert final["ai_usage"]["session"] == {"calls": 16, "input_tokens": 1600,
                                             "output_tokens": 800, "estimated_cost_usd": 0.0112}
 
-    client.post("/api/restart", params={"session_id": sid})
+    assert instructor_post(client, sid, "/api/restart").status_code == 200
     assert get_state(client, sid)["game_history"][0]["meta"] == meta
 
 
@@ -124,10 +123,9 @@ def test_students_do_not_get_the_game_meta_or_usage(client, fake_anthropic):
     sid = create_session(client, rounds=2, play_mode="ai")
     team = start_ai_game(client, sid, INSTRUCTIONS)
     wait_for_state(client, sid, lambda s: s["phase"] == "finished")
-    client.post("/api/restart", params={"session_id": sid})
+    assert instructor_post(client, sid, "/api/restart").status_code == 200
 
-    student = client.get("/api/state", params={"session_id": sid,
-                                               "player_id": team["role_map"]["Retailer"]}).json()
+    student = get_state(client, sid, player_id=team["role_map"]["Retailer"])
 
     assert not {"game_meta", "ai_usage", "pause"} & set(student)
     assert student["game_history"][0]["meta"] is None
@@ -139,7 +137,8 @@ def test_csv_has_controller_fallback_reasoning_and_prompt(client, fake_anthropic
     play_ai_game(client, sid, INSTRUCTIONS)
 
     rows = list(csv.DictReader(io.StringIO(
-        client.get("/api/export-csv", params={"session_id": sid}).text)))
+        client.get("/api/export-csv", params={"session_id": sid},
+                   headers=as_instructor(sid)).text)))
 
     assert len(rows) == 2 * 4
     retailer_week2 = next(r for r in rows if r["Role"] == "Retailer" and r["Round"] == "2")
