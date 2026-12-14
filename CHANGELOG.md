@@ -68,6 +68,11 @@ An English rebuild of the prototype so that instructors elsewhere can try it.
   game stay counted, error answers are not counted, a call past the limits is not sent,
   and removing all players does not reset the session's number of games. Games on an
   instructor's own key no longer use up the server's limits.
+- Access hardening: wrong access codes from a shared classroom address no longer lock
+  out the instructor of a running game; `X-Forwarded-For` counts only behind a trusted
+  proxy; WebSocket messages are limited to 16 KiB and binary or early-closed sockets
+  are handled; a local run with a key and no access code listens on this computer
+  only; idle sessions expire after 14 days; responses forbid framing and sniffing.
 - The results show the AI usage after the unused calls are released; an AI error during
   the instructor's pause replaces the pause reason; shutting down with a running game
   no longer logs an error.

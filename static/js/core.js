@@ -29,6 +29,7 @@ const APP = {
     paused: false,        // the running game is paused
     lockedIn: null,       // design phase: {locked, total} players who locked in
     guide: null,          // the students' guide for the session's settings (state.guide)
+    socketRefusal: null,  // why the server refused the WebSocket, if it did
 };
 
 // ── Credentials kept in the browser ───────────────────

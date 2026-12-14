@@ -3,7 +3,10 @@
 A browser cannot send headers on a WebSocket, so the first message identifies it:
 {"owner_token": ..., "access_code": ...} for the instructor or {"player_secret": ...}
 for a student. Only then does the socket receive broadcasts, each one filtered by
-views.message_for.
+views.message_for. The browser sends nothing else; later messages are ignored.
+
+The server accepts WebSocket messages of at most MAX_MESSAGE_BYTES (server.py passes it
+to uvicorn), so a large first message cannot fill the memory before anyone is checked.
 """
 
 import asyncio
@@ -24,6 +27,8 @@ router = APIRouter()
 AUTH_TIMEOUT_SECONDS = 10
 CLOSE_UNKNOWN_SESSION = 1008
 CLOSE_UNAUTHORIZED = 4401
+# The first message holds a few short credentials; nothing longer is read.
+MAX_MESSAGE_BYTES = 16 * 1024
 
 
 @dataclass(eq=False)
@@ -81,26 +86,40 @@ def _same_origin(ws: WebSocket) -> bool:
 def identify(sid: str, hello: dict, client_address: str) -> Optional[Viewer]:
     """The viewer named by the first message, or None. Raises AccessDenied for a bad code."""
     snapshot = sessions[sid]
-    if hello.get("owner_token"):
-        access.verify_access_code(hello.get("access_code"), client_address)
-        return access.INSTRUCTOR if access.owns(snapshot, hello["owner_token"]) else None
+    token = hello.get("owner_token")
+    if token:
+        owner = access.owns(snapshot, token)
+        client = access.owner_client(token) if owner else client_address
+        access.verify_access_code(hello.get("access_code"), client)
+        return access.INSTRUCTOR if owner else None
     player_id = access.player_for_secret(snapshot, hello.get("player_secret"))
     return Viewer(player_id) if player_id else None
 
 
 async def _first_message(ws: WebSocket) -> dict:
+    """The first message as an object, or {} if none comes in time, the browser left, or
+    it is binary, too long or not a JSON object."""
     try:
-        hello = json.loads(await asyncio.wait_for(ws.receive_text(), AUTH_TIMEOUT_SECONDS))
-    except (asyncio.TimeoutError, ValueError):
+        message = await asyncio.wait_for(ws.receive(), AUTH_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError:
+        return {}
+    text = message.get("text")
+    if not isinstance(text, str) or len(text) > MAX_MESSAGE_BYTES:
+        return {}
+    try:
+        hello = json.loads(text)
+    except ValueError:
         return {}
     return hello if isinstance(hello, dict) else {}
 
 
 async def _refuse(ws: WebSocket, message: str, code: int) -> None:
+    """Tell the browser why, then close. It may be gone already (a page reload)."""
     try:
         await ws.send_text(json.dumps({"type": "error", "message": message}))
-    finally:
         await ws.close(code=code)
+    except Exception:
+        pass
 
 
 @router.websocket("/ws")
@@ -114,11 +133,13 @@ async def websocket_endpoint(ws: WebSocket):
         await _refuse(ws, "unknown_session", CLOSE_UNKNOWN_SESSION)
         return
     address = access.client_address(ws.headers, ws.client.host if ws.client else None)
+    hello = await _first_message(ws)
     try:
-        viewer = identify(sid, await _first_message(ws), address)
-    except (AccessDenied, WebSocketDisconnect):
-        viewer = None
-    if viewer is None or sid not in sessions:
+        viewer = identify(sid, hello, address) if sid in sessions else None
+    except AccessDenied as denied:
+        await _refuse(ws, denied.message, CLOSE_UNAUTHORIZED)
+        return
+    if viewer is None:
         await _refuse(ws, "unauthorized", CLOSE_UNAUTHORIZED)
         return
 
@@ -128,8 +149,8 @@ async def websocket_endpoint(ws: WebSocket):
     try:
         # Tells the browser it is subscribed; it then loads the full state once.
         await ws.send_text(json.dumps({"type": "ready"}))
-        while True:
-            await ws.receive_text()
+        while (await ws.receive())["type"] != "websocket.disconnect":
+            pass
     except WebSocketDisconnect:
         pass
     finally:

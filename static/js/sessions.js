@@ -34,7 +34,7 @@ async function refreshSessionsList() {
     const r = await api('/api/sessions', null, {
         noSession: true, headers: { 'X-Owner-Tokens': Object.values(tokens).join(',') },
     });
-    if (r.status === 401 || r.status === 429) { signOut(r.error); return; }
+    if (refusedAccess(r)) return;
     const list = document.getElementById('sessionsList');
     const empty = document.getElementById('noSessionsMsg');
     const items = r.sessions || [];
@@ -86,7 +86,8 @@ async function confirmCreateSession() {
     const body = { name };
     if (APP.uiKey) body.api_key = APP.uiKey;
     const r = await api('/api/sessions', body, { noSession: true });
-    if (r.status === 401 || r.status === 429) { closeCreateSessionDialog(); signOut(r.error); return; }
+    if (r.status === 401) closeCreateSessionDialog();
+    if (refusedAccess(r)) return;
     if (r.error) { alert(r.error); return; }
     saveOwnerToken(r.session_id, r.owner_token);
     closeCreateSessionDialog();
@@ -105,7 +106,7 @@ async function openSession(sid) {
 // The open session's state, or null after handling an error (sign-in, gone, other).
 async function loadSessionState() {
     let s = await fetchState();
-    if (s.status === 401 || s.status === 429) { signOut(s.error); return null; }
+    if (refusedAccess(s)) return null;
     if (s.status === 403 || s.status === 404) { handleSessionGone(); return null; }
     if (s.error) { alert(s.error); return null; }
     // Self-hosting: a key entered at sign-in also serves sessions created before it.

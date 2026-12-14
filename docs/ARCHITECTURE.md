@@ -223,8 +223,13 @@ AI roles and the short team, and a player with more than one role is told why.
 
 - **Instructor.** If `BEERGAME_ACCESS_CODE` is set, every instructor route needs it in
   the `X-Access-Code` header (`POST /api/login` checks it for the sign-in screen). Ten
-  wrong codes within 10 minutes from one address block further tries with a 429. The
-  address is the peer, or the last `X-Forwarded-For` hop behind a proxy.
+  wrong codes within 10 minutes from one client block further tries with a 429. A
+  request with a valid owner token counts as the client `owner:<token hash>`, any
+  other request as its address, so ten guesses from a shared classroom address do not
+  lock out the instructor of a running game (`access.owner_client`). The address is
+  the peer; the last `X-Forwarded-For` hop is used only behind a trusted proxy
+  (`BEERGAME_TRUST_PROXY=1`, or the `RENDER` variable Render sets), since any client
+  can send the header. The counter forgets clients beyond 10,000.
 - **Owner token.** Creating a session returns an owner token once; the server stores
   only its SHA-256 hash. Every route that reads or changes the session as instructor
   needs it in `X-Owner-Token`. `GET /api/sessions` lists only the sessions whose tokens
@@ -236,7 +241,14 @@ AI roles and the short team, and a player with more than one role is told why.
 - **WebSocket.** A browser cannot set headers on a WebSocket, so the first message is
   `{"owner_token", "access_code"}` or `{"player_secret"}`. The server checks the Origin
   against the Host, answers `{"type": "ready"}`, and closes with 4401 on bad credentials
-  or 1008 for an unknown session.
+  (with the reason, for example a refused access code) or 1008 for an unknown session.
+  Messages are at most 16 KiB (`ws.MAX_MESSAGE_BYTES`, passed to uvicorn as
+  `ws_max_size`); a binary, oversized or late first message is refused, and anything
+  the browser sends later is ignored.
+- **Headers.** Every response carries `X-Frame-Options: DENY`,
+  `Content-Security-Policy: frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`
+  and `Referrer-Policy: same-origin`. A script CSP would first need the inline event
+  handlers of the page removed.
 
 ### Routes
 
@@ -269,7 +281,9 @@ A server with a key but no access code keeps AI off and says why, so a public
 deployment never spends the key for anonymous visitors. For self-hosting,
 `BEERGAME_ALLOW_UI_KEY=1` lets an instructor enter their own key at sign-in; it is held
 in memory for their sessions only and never saved or returned. `BEERGAME_FAKE_AI=1`
-needs no key. `GET /api/config` tells the front end whether AI is available and why
+needs no key. A local run whose key needs no access code listens on 127.0.0.1 only
+(`server.bind_host`; `BEERGAME_HOST` overrides it), so nobody else on the network can
+spend the key. `GET /api/config` tells the front end whether AI is available and why
 not; without AI the human mode still works and the two modes with AI agents are greyed
 out.
 
@@ -409,6 +423,12 @@ that was running when the server stopped comes back finished, with the weeks pla
 a note for the instructor. On Render's free plan the disk is ephemeral, so the files
 last only until the service sleeps, restarts or is redeployed.
 
+Sessions without a change for `BEERGAME_SESSION_EXPIRY_DAYS` days (default 14, `0`
+turns it off) are deleted at startup and before a session is created, except while a
+game runs (`store.idle_sessions`, `api._expire_idle_sessions`). Otherwise sessions
+whose owner tokens are lost (another device, cleared storage) would fill
+`BEERGAME_MAX_SESSIONS` for good.
+
 ## Running and deploying
 
 - **Configuration** comes only from environment variables, read at startup;
@@ -420,7 +440,8 @@ last only until the service sleeps, restarts or is redeployed.
   with the given key, or none) and warns when no access code is set.
 - **Render:** `render.yaml` declares one free web service: Python 3.12, `pip install -r
   requirements.txt`, `python server.py`, health check `/healthz`, the two secrets with
-  `sync: false` (values only in the Render Dashboard) and plain values for the caps.
+  `sync: false` (values only in the Render Dashboard), `BEERGAME_TRUST_PROXY=1` and
+  plain values for the caps.
   Run exactly one instance: sessions, WebSocket clients and the usage meter live in the
   process.
 - **Dependencies:** `requirements.txt` pins the runtime set exactly (FastAPI,

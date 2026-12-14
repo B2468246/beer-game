@@ -41,6 +41,7 @@ function connectWS() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     const ws = new WebSocket(`${proto}://${location.host}/ws?session_id=${encodeURIComponent(APP.sessionId)}`);
     APP.ws = ws;
+    APP.socketRefusal = null;
     ws.onopen = () => ws.send(JSON.stringify(socketHello()));
     ws.onmessage = (e) => handleWSMessage(JSON.parse(e.data));
     ws.onclose = (ev) => handleSocketClosed(ws, ev);
@@ -74,7 +75,9 @@ function handleSocketRefused() {
         alert('Your place in this session was not found. Please join again.');
         showScreen('screen-join');
     } else {
-        signOut('Please sign in again.');
+        const reason = APP.socketRefusal && APP.socketRefusal !== 'unauthorized'
+            ? APP.socketRefusal : 'Please sign in again.';
+        signOut(reason);
     }
 }
 
@@ -85,6 +88,7 @@ function handleWSMessage(msg) {
             break;
         case 'error':
             if (msg.message === 'unknown_session') handleSessionGone();
+            else APP.socketRefusal = msg.message;   // read when the socket closes (4401)
             break;
         case 'game_paused':
             renderPause(APP.isStudent ? true : msg.pause);

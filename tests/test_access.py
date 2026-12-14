@@ -74,14 +74,14 @@ def test_access_code_guards_every_instructor_route(start_app):
 
 
 def test_repeated_wrong_codes_are_blocked_per_client(start_app):
-    client = start_app(BEERGAME_ACCESS_CODE="right")
+    client = start_app(BEERGAME_ACCESS_CODE="right", BEERGAME_TRUST_PROXY="1")
 
     for _ in range(10):
         assert client.post("/api/login", headers={"X-Access-Code": "guess"}).status_code == 401
 
     assert client.post("/api/login", headers={"X-Access-Code": "right"}).status_code == 429
-    # The address is the last X-Forwarded-For hop, the one the proxy adds; a hop the
-    # client puts in front does not get it unblocked.
+    # Behind a trusted proxy the address is the last X-Forwarded-For hop, the one the
+    # proxy adds; a hop the client puts in front does not get it unblocked.
     spoofed = {"X-Access-Code": "right", "X-Forwarded-For": "203.0.113.9, testclient"}
     assert client.post("/api/login", headers=spoofed).status_code == 429
     other = {"X-Access-Code": "right", "X-Forwarded-For": "203.0.113.9"}

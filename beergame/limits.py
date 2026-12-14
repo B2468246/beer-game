@@ -33,6 +33,8 @@ class AppLimits:
     max_sessions: int = 20
     max_games_per_session: int = 5
     max_prompt_chars: int = 1500
+    # Sessions without any change for this many days are deleted (0: never).
+    session_expiry_days: int = 14
 
     @classmethod
     def from_env(cls) -> "AppLimits":
@@ -41,7 +43,9 @@ class AppLimits:
                    max_sessions=env_int("BEERGAME_MAX_SESSIONS", cls.max_sessions),
                    max_games_per_session=env_int("BEERGAME_MAX_GAMES_PER_SESSION",
                                                  cls.max_games_per_session),
-                   max_prompt_chars=env_int("BEERGAME_MAX_PROMPT_CHARS", cls.max_prompt_chars))
+                   max_prompt_chars=env_int("BEERGAME_MAX_PROMPT_CHARS", cls.max_prompt_chars),
+                   session_expiry_days=env_int("BEERGAME_SESSION_EXPIRY_DAYS",
+                                               cls.session_expiry_days))
 
     def public(self) -> dict:
         """The limits the browser needs to label its inputs."""

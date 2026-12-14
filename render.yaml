@@ -17,6 +17,10 @@ services:
         sync: false
       - key: BEERGAME_ACCESS_CODE
         sync: false
+      # Render's proxy adds the client's address to X-Forwarded-For (wrong access
+      # codes are counted per address). Render also sets RENDER, which does the same.
+      - key: BEERGAME_TRUST_PROXY
+        value: "1"
       # Limits for a public demo. They count per server process and start from zero
       # whenever the service restarts, so also set a spend limit on the API key in
       # the Anthropic Console.

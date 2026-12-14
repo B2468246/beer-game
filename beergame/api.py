@@ -24,8 +24,9 @@ from .engine import generate_demand_sequence
 from .export import results_csv
 from .limits import MAX_BODY_BYTES, MAX_SESSION_NAME_CHARS, InvalidInput
 from .results import archive_current_game, teams_overview
-from .store import (bound_session, current_session_id, delete_session_file, load_all_sessions,
-                    make_empty_session, new_session_id, save_state, sessions, state)
+from .store import (bound_session, current_session_id, delete_session_file, idle_sessions,
+                    load_all_sessions, make_empty_session, new_session_id, save_state, sessions,
+                    state)
 from .teams import assign_teams, mixed_human_roles
 from .ws import broadcast
 
@@ -40,6 +41,7 @@ async def lifespan(app: FastAPI):
     ai = agents.start_runtime(server_key if policy.server_key_usable else None)
     for sid, snap in sessions.items():
         ai.meter.restore_session(sid, snap.get("ai_usage"))
+    await _expire_idle_sessions()
     yield
     await game.stop_all_loops()
     await agents.stop_runtime()
@@ -70,6 +72,23 @@ async def limit_body_size(request: Request, call_next):
     if not length.isdigit() or int(length) > MAX_BODY_BYTES:
         return JSONResponse({"error": "The request is too large."}, status_code=413)
     return await call_next(request)
+
+
+# No other site may show the page in a frame, and browsers must not guess content types.
+SECURITY_HEADERS = {
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": "frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+}
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    """Added last, so it wraps every response, the refusals of the other middleware too."""
+    response = await call_next(request)
+    response.headers.update(SECURITY_HEADERS)
+    return response
 
 
 @app.exception_handler(HTTPException)
@@ -121,13 +140,23 @@ def bound_session_id() -> str:
 
 
 def instructor_access(request: Request) -> None:
-    """The access code, when one is set."""
-    access.verify_access_code(request.headers.get(ACCESS_CODE_HEADER), _client(request))
+    """The access code, when one is set; wrong codes count per address."""
+    check_access_code(request, None)
+
+
+def check_access_code(request: Request, valid_owner_token: Optional[str]) -> None:
+    """The access code, when one is set. Wrong codes count per address, or per owner
+    token if the request carries a valid one (see access.py)."""
+    client = (access.owner_client(valid_owner_token) if valid_owner_token
+              else _client(request))
+    access.verify_access_code(request.headers.get(ACCESS_CODE_HEADER), client)
 
 
 def require_owner(request: Request, sid: str) -> None:
-    instructor_access(request)
-    if not access.owns(sessions[sid], request.headers.get(OWNER_TOKEN_HEADER)):
+    token = request.headers.get(OWNER_TOKEN_HEADER)
+    owner = access.owns(sessions[sid], token)
+    check_access_code(request, token if owner else None)
+    if not owner:
         raise HTTPException(403, "Only the instructor who created this session can do this.")
 
 
@@ -188,12 +217,13 @@ def _session_summary(snap: dict) -> dict:
     }
 
 
-@app.get("/api/sessions", dependencies=[Depends(instructor_access)])
+@app.get("/api/sessions")
 async def list_sessions(request: Request):
     """The sessions whose owner tokens this browser holds (X-Owner-Tokens, comma-separated)."""
     tokens = [t.strip() for t in request.headers.get(OWNER_TOKENS_HEADER, "").split(",") if t.strip()]
-    items = [_session_summary(s) for s in sessions.values()
-             if any(access.owns(s, token) for token in tokens)]
+    owned = [(s, token) for s in sessions.values() for token in tokens if access.owns(s, token)]
+    check_access_code(request, owned[0][1] if owned else None)
+    items = [_session_summary(s) for s, _ in owned]
     items.sort(key=lambda s: s.get("updated_at") or 0, reverse=True)
     return {"sessions": items}
 
@@ -207,12 +237,22 @@ def _check_ui_key(key: object) -> str:
     return key
 
 
+def _session_cap_message() -> str:
+    cap = limits.limits()
+    text = (f"This server already has {cap.max_sessions} sessions, the most it keeps. "
+            "Delete one of your sessions from the list")
+    if cap.session_expiry_days:
+        return (text + f", or try again later: sessions without changes for "
+                f"{cap.session_expiry_days} days are deleted automatically.")
+    return text + ", or ask whoever runs the server to delete old sessions."
+
+
 @app.post("/api/sessions", dependencies=[Depends(instructor_access)])
 async def create_session(body: dict):
     """Create a session; the response carries its owner token (shown only once)."""
+    await _expire_idle_sessions()
     if len(sessions) >= limits.limits().max_sessions:
-        return conflict(f"This server already has {limits.limits().max_sessions} sessions. "
-                        "Delete an old session first.")
+        return conflict(_session_cap_message())
     name = limits.clean_name(body.get("name"), "Session name", MAX_SESSION_NAME_CHARS,
                              required=False)
     settings = limits.validate_settings(body.get("settings") or {})
@@ -246,13 +286,26 @@ async def delete_session(session_id: str, request: Request):
     require_owner(request, session_id)
     if sessions[session_id]["phase"] == "playing":
         return conflict("You cannot delete a session while a game is running.")
-    await game.stop_loop(session_id)
-    game.forget_session(session_id)
-    await ws.close_session_clients(session_id)
-    await agents.runtime().forget_session(session_id)
-    sessions.pop(session_id, None)
-    delete_session_file(session_id)
+    await _remove_session(session_id)
     return {"ok": True}
+
+
+async def _remove_session(sid: str) -> None:
+    await game.stop_loop(sid)
+    game.forget_session(sid)
+    await ws.close_session_clients(sid)
+    await agents.runtime().forget_session(sid)
+    sessions.pop(sid, None)
+    delete_session_file(sid)
+
+
+async def _expire_idle_sessions() -> None:
+    """Delete sessions without changes for BEERGAME_SESSION_EXPIRY_DAYS (not while a game
+    runs), so sessions nobody can open any more do not fill the server's session cap."""
+    days = limits.limits().session_expiry_days
+    if days:
+        for sid in idle_sessions(days * 86400):
+            await _remove_session(sid)
 
 
 @app.post("/api/api-key")

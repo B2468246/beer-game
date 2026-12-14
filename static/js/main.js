@@ -150,6 +150,14 @@ async function submitSignIn() {
     await showStartScreen();
 }
 
+// True if the server refused the access code: a wrong code signs out; too many wrong
+// codes from this network (429) only says so, because the stored code may be right.
+function refusedAccess(response) {
+    if (response.status === 401) { signOut(response.error); return true; }
+    if (response.status === 429) { alert(response.error); return true; }
+    return false;
+}
+
 // The access code was refused (changed on the server, or too many attempts).
 function signOut(message) {
     APP.accessCode = null;

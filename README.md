@@ -116,8 +116,10 @@ Choices:
 - **Another port:** `PORT=8001 scripts/run-local.sh`.
 
 When you run a class from your computer, also set `BEERGAME_ACCESS_CODE` in `.env`.
-Without a code, anyone who opens the address can use the instructor screens, and with
-them your key.
+Without a code, anyone who opens the address can use the instructor screens. If your
+key is set and there is no code, the server listens on this computer only, so nobody
+else on the network can spend the key; students cannot join until you set a code (or,
+at your own risk, `BEERGAME_HOST=0.0.0.0`).
 
 Without the script:
 
@@ -244,8 +246,10 @@ the server's limits.
 
 Other limits: at most 60 weeks per game, 60 players per session, 20 sessions on the
 server, 5 games per session, 1,500 characters of instructions per role, 40 characters
-per name and 64 KB per request; ten wrong access codes within 10 minutes block an
-address for a while.
+per name and 64 KB per request. Sessions without changes for 14 days are deleted
+(never while a game runs). Ten wrong access codes within 10 minutes block an address
+for a while; an instructor whose session is open keeps working, because their own
+wrong codes are counted apart from their address.
 
 ## Configuration
 
@@ -270,7 +274,10 @@ all with their defaults. An empty value counts as not set.
 | `BEERGAME_MAX_SESSIONS` | 20 | Most sessions on the server. |
 | `BEERGAME_MAX_GAMES_PER_SESSION` | 5 | Most games per session. |
 | `BEERGAME_MAX_PROMPT_CHARS` | 1500 | Longest instructions for the AI agents, in characters per role. |
+| `BEERGAME_SESSION_EXPIRY_DAYS` | 14 | Sessions without changes for this many days are deleted (`0`: never). |
 | `BEERGAME_SESSIONS_DIR` | `sessions/` | Folder for the session files. |
+| `BEERGAME_TRUST_PROXY` | off | `1` when a proxy in front adds the client's address to `X-Forwarded-For` (on Render it is on by itself). Otherwise the header is ignored, because anyone can send it. |
+| `BEERGAME_HOST` | `0.0.0.0` | Address the server listens on. A local run with a key and no access code listens on `127.0.0.1` unless this is set. |
 | `PORT` | 8000 | Port of the web server (Render sets it). |
 
 ## Data and privacy

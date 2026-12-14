@@ -161,6 +161,14 @@ def load_all_sessions() -> None:
         print(f"[persist] restored {loaded} session(s) from {SESSIONS_DIR}")
 
 
+def idle_sessions(max_idle_seconds: float) -> list[str]:
+    """Sessions without a change for longer than `max_idle_seconds`, except those whose
+    game is running."""
+    cutoff = time.time() - max_idle_seconds
+    return [sid for sid, snapshot in sessions.items()
+            if snapshot.get("phase") != "playing" and (snapshot.get("updated_at") or 0) < cutoff]
+
+
 def delete_session_file(session_id: str) -> None:
     path = _session_file(session_id)
     try:
