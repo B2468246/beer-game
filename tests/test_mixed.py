@@ -380,7 +380,8 @@ def test_ai_seats_win_no_prizes_and_are_not_ranked_as_players(fake_ai):
 
     prizes = final["prizes"]
     assert set(prizes["best_per_role"]) == {"Retailer"}
-    assert prizes["best_team"]["player_names"] and "AI agent" not in prizes["best_team"]["player_names"]
+    assert all(t["player_names"] and "AI agent" not in t["player_names"]
+               for t in prizes["best_teams"])
     assert {s["player_id"] for s in final["standings"]} == set(players)
 
 

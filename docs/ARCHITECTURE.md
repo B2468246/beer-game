@@ -230,7 +230,10 @@ AI roles and the short team, and a player with more than one role is told why.
 - **Games without weeks:** a game ended before its first week is not archived, gets no
   prizes, and counts neither in the standings nor against `total_games`.
 - **Prizes:** the winning team of the game; with the setting `individual_prizes` and at
-  least two teams also the cheapest stage per role (`results.compute_prizes`).
+  least two teams also the cheapest stage per role (`results.compute_prizes`). Teams
+  with the same lowest cost share the win (`best_teams`), as they share rank 1, and
+  stages with the same lowest cost of a role share its prize (`best_per_role` holds a
+  list per role); the page shows each of them.
 - **AI seats:** in the team summaries every seat carries its `controller` (`human` or
   `ai`); a seat without a player (mixed mode) has `player_id` null and the name
   "AI agent". AI seats are not players: they are not in the standings, are not listed

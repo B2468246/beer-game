@@ -1,5 +1,11 @@
 """Results: ranking per game by team cost, standings across games by player, prizes."""
 
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
 import pytest
 
 from beergame.config import ROLES
@@ -7,6 +13,8 @@ from beergame.results import compute_prizes, player_standings
 from beergame.store import bound_session, make_empty_session, sessions
 from support import (create_session, get_state, instructor_post, join_players, start,
                      submit_week, wait_for_state)
+
+STATIC_JS = Path(__file__).resolve().parent.parent / "static" / "js"
 
 
 def play_human_weeks(client, sid, weeks, order=4):
@@ -85,7 +93,7 @@ def test_students_see_standings_and_prizes_only_after_the_game(client):
     wait_for_state(client, sid, lambda s: s["phase"] == "finished")
     finished = get_state(client, sid, player_id=me)
     assert len(finished["standings"]) == 4
-    assert finished["prizes"]["best_team"]["team_id"] == teams[0]["id"]
+    assert [t["team_id"] for t in finished["prizes"]["best_teams"]] == [teams[0]["id"]]
 
 
 # ── Unit tests on a session built by hand ────────────────────────────────────
@@ -141,8 +149,8 @@ def test_prizes_name_the_winning_team_and_no_individuals_by_default(hand_made_se
     with hand_made_session([]):
         prizes = compute_prizes(GAME_2, individual=False)
 
-    assert prizes["best_team"] == {"team_id": "team_1", "team_name": "Team 1",
-                                   "total_cost": 20, "player_names": ["C", "E"]}
+    assert prizes["best_teams"] == [{"team_id": "team_1", "team_name": "Team 1",
+                                     "total_cost": 20, "player_names": ["C", "E"]}]
     assert prizes["best_per_role"] == {}
 
 
@@ -151,15 +159,77 @@ def test_individual_prizes_need_the_setting_and_two_teams(hand_made_session):
         with_two = compute_prizes(GAME_1, individual=True)
         with_one = compute_prizes(GAME_1[:1], individual=True)
 
-    assert {role: p["team_name"] for role, p in with_two["best_per_role"].items()} == {
-        role: "Team 1" for role in ROLES}
+    assert {role: [p["team_name"] for p in seats]
+            for role, seats in with_two["best_per_role"].items()} == {
+        role: ["Team 1"] for role in ROLES}
     assert with_one["best_per_role"] == {}
 
 
-def test_the_instructor_sees_this_games_prizes_with_the_session_setting(client):
+# ── Ties (PRIZE-TIE-01) ──────────────────────────────────────────────────────
+
+GAME_TIED = [summary("team_1", {"a": "A", "b": "B"}, costs(10, 10, 10, 10)),    # 40
+             summary("team_2", {"c": "C", "d": "D"}, costs(5, 15, 10, 10)),     # 40
+             summary("team_3", {"e": "E", "f": "F"}, costs(5, 20, 20, 20))]     # 65
+
+
+def test_tied_teams_share_the_win_and_tied_seats_a_role_prize(hand_made_session):
+    with hand_made_session([]):
+        prizes = compute_prizes(GAME_TIED, individual=True)
+
+    # Team 1 and Team 2 share rank 1 in the ranking, so they share the win.
+    assert [(t["team_name"], t["total_cost"]) for t in prizes["best_teams"]] == [
+        ("Team 1", 40), ("Team 2", 40)]
+    assert {role: [(p["player_name"], p["team_name"], p["cost"]) for p in seats]
+            for role, seats in prizes["best_per_role"].items()} == {
+        "Retailer": [("C", "Team 2", 5), ("E", "Team 3", 5)],
+        "Wholesaler": [("B", "Team 1", 10)],
+        "Distributor": [("A", "Team 1", 10), ("C", "Team 2", 10)],
+        "Factory": [("B", "Team 1", 10), ("D", "Team 2", 10)]}
+
+
+def test_teams_that_play_alike_all_win_for_the_instructor_and_students(client):
     sid = create_session(client, rounds=1, play_mode="human", individual_prizes=True)
     join_players(client, sid, 8)
-    final, teams = play_human_weeks(client, sid, 1)
+    final, _ = play_human_weeks(client, sid, 1)
+    team_ids = [t["id"] for t in final["teams_summary"]]
 
-    assert final["prizes"]["best_team"]["team_id"] == final["teams_summary"][0]["id"]
-    assert set(final["prizes"]["best_per_role"]) == set(ROLES)
+    # Both teams ordered alike, so they tie, and every seat ties with its counterpart.
+    assert [t["team_id"] for t in final["prizes"]["best_teams"]] == team_ids
+    assert {role: len(seats) for role, seats in final["prizes"]["best_per_role"].items()} == {
+        role: 2 for role in ROLES}
+    student = final["teams_summary"][1]["members"][0]
+    seen = get_state(client, sid, player_id=student)["prizes"]
+    assert [t["team_id"] for t in seen["best_teams"]] == team_ids
+
+
+def render_prizes(prizes: dict) -> str:
+    """The prizes card as renderPrizes (static/js/results.js) fills it."""
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    script = r"""
+const vm = require('vm'), fs = require('fs');
+const elements = {};
+const ctx = { document: { getElementById: id => (elements[id] = elements[id] || { style: {} }),
+                          querySelectorAll: () => [] } };
+vm.createContext(ctx);
+for (const file of process.argv.slice(2)) vm.runInContext(fs.readFileSync(file, 'utf8'), ctx);
+vm.runInContext(`renderPrizes(${process.argv[1]}, 'prizes', 'card')`, ctx);
+console.log(JSON.stringify(elements.prizes.innerHTML));
+"""
+    out = subprocess.run(["node", "-e", script, json.dumps(prizes),
+                          str(STATIC_JS / "core.js"), str(STATIC_JS / "results.js")],
+                         capture_output=True, text=True, check=True, timeout=30)
+    return re.sub(r"\s+", " ", json.loads(out.stdout))
+
+
+def test_the_page_names_every_winning_team_of_a_tie(hand_made_session):
+    with hand_made_session([]):
+        tied = compute_prizes(GAME_TIED, individual=True)
+        single = compute_prizes(GAME_2, individual=False)
+
+    shown = render_prizes(tied)
+    assert shown.count("Winning team (tie)") == 2
+    assert "Team 1" in shown and "Team 2" in shown and "Team 3" in shown
+    assert shown.count('class="role-winner-card"') == 7
+    shown = render_prizes(single)
+    assert shown.count("Winning team") == 1 and "(tie)" not in shown

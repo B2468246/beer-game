@@ -88,6 +88,9 @@ An English rebuild of the prototype so that instructors elsewhere can try it.
   game ended early no longer puts its players first; equal results share a rank. An
   ended game shows the last week played, the student's board shows the order placed
   for the open week, and hidden AI seats no longer show through the order counts.
+  Teams with the same lowest cost share the win, as they share rank 1 in the ranking,
+  and stages with the same lowest cost of a role share its individual prize; before,
+  the first team listed won alone.
   Warm-up weeks must be fewer than the weeks per game.
 - Prompt v3: the agent gets the loads of the trucks on the road to it, as a student's
   board shows them, and the Factory agent gets in transit and in production apart. A

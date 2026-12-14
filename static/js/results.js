@@ -197,14 +197,15 @@ function renderLeaderboard(teams) {
 }
 
 // The winning team of this game and, if the instructor turned them on, the cheapest
-// stage per role across teams.
+// stage per role across teams. Teams or stages with the same lowest cost all win.
 function renderPrizes(prizes, containerId, cardId) {
     const el = document.getElementById(containerId);
     const card = document.getElementById(cardId);
-    if (!el || !prizes || !prizes.best_team) { if (card) card.style.display = 'none'; return; }
+    const winners = (prizes && prizes.best_teams) || [];
+    if (!el || !winners.length) { if (card) card.style.display = 'none'; return; }
     if (card) card.style.display = '';
-    const bt = prizes.best_team;
-    const perRole = Object.values(prizes.best_per_role || {});
+    const label = winners.length > 1 ? 'Winning team (tie)' : 'Winning team';
+    const perRole = Object.values(prizes.best_per_role || {}).flat();
     const roleCards = perRole.map(p => `
         <div class="role-winner-card">
             <span class="role-badge ${p.role}">${p.role}</span>
@@ -214,15 +215,16 @@ function renderPrizes(prizes, containerId, cardId) {
             </div>
             <div class="winner-cost">${money(p.cost)}</div>
         </div>`).join('');
-    el.innerHTML = `
+    const banners = winners.map(bt => `
         <div class="best-team-banner">
             <div class="info">
-                <div class="label">Winning team</div>
+                <div class="label">${label}</div>
                 <div class="team">${escapeHtml(bt.team_name)}</div>
                 <div class="members">${(bt.player_names || []).map(escapeHtml).join(' · ')}</div>
             </div>
             <div class="cost">${money(bt.total_cost)}<span class="unit">team cost</span></div>
-        </div>
+        </div>`).join('');
+    el.innerHTML = `${banners}
         ${perRole.length ? `<div class="role-winners-title">Lowest cost per role (individual prizes)</div>
         <div class="role-winners">${roleCards}</div>` : ''}`;
 }

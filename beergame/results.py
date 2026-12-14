@@ -152,23 +152,27 @@ def archive_current_game():
 
 
 def compute_prizes(summaries: list[dict], individual: bool) -> dict:
-    """The winning team of one game and, if `individual`, the cheapest stage per role.
+    """The winning teams of one game (`best_teams`) and, if `individual`, the cheapest
+    seats per role (`best_per_role`, a list per role).
 
-    Per-role prizes need at least two teams; with one team every player would win one.
-    Only players win them: a role that AI agents play in every team has no prize.
+    Teams with the same lowest cost share the win, as they share rank 1 in the ranking,
+    and seats with the same lowest cost share their role's prize (costs are compared as
+    shown, in cents). Per-role prizes need at least two teams; with one team every
+    player would win one. Only players win them: a role that AI agents play in every
+    team has no prize.
     """
-    prizes = {"best_team": None, "best_per_role": {}}
+    prizes = {"best_teams": [], "best_per_role": {}}
     if not summaries:
         return prizes
-    best = summaries[0]
-    prizes["best_team"] = {
-        "team_id": best["id"],
-        "team_name": best["name"],
-        "total_cost": best["total_cost"],
+    lowest = min(team["total_cost"] for team in summaries)
+    prizes["best_teams"] = [{
+        "team_id": team["id"],
+        "team_name": team["name"],
+        "total_cost": team["total_cost"],
         # The players in role order, as the ranking lists them.
-        "player_names": list(dict.fromkeys(r["player_name"] for r in best["roles"]
+        "player_names": list(dict.fromkeys(r["player_name"] for r in team["roles"]
                                            if r["player_id"])),
-    }
+    } for team in summaries if team["total_cost"] == lowest]
     if not individual or len(summaries) < 2:
         return prizes
     for role in ROLES:
@@ -176,8 +180,9 @@ def compute_prizes(summaries: list[dict], individual: bool) -> dict:
                  if r["role"] == role and r["player_id"]]
         if not seats:
             continue
-        r, team = min(seats, key=lambda seat: seat[0]["cost"])
-        prizes["best_per_role"][role] = {"role": role, "player_id": r["player_id"],
-                                         "player_name": r["player_name"],
-                                         "team_name": team["name"], "cost": r["cost"]}
+        lowest = min(r["cost"] for r, _ in seats)
+        prizes["best_per_role"][role] = [
+            {"role": role, "player_id": r["player_id"], "player_name": r["player_name"],
+             "team_name": team["name"], "cost": r["cost"]}
+            for r, team in seats if r["cost"] == lowest]
     return prizes
