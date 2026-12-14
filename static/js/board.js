@@ -167,6 +167,11 @@ const CARD_FIELDS = ['on_hand', 'backlog', 'in_transit', 'on_order', 'in_product
 // The last data the board was drawn with, so an opening order form can redraw the cards.
 let _boardArgs = null;
 
+// The last week the board shows, or null before the first one.
+function boardWeek() {
+    return _boardArgs ? _boardArgs.round : null;
+}
+
 // Draw the board for the latest completed week and animate the trucks.
 function renderGameBoard(roleData, round, teamsSummary) {
     _boardArgs = { roleData, round, teamsSummary };
@@ -215,7 +220,9 @@ function refreshBoard() {
             const last = rows[rows.length - 1];
             const view = APP.openViews[s] || (last && 'inventory' in last ? recordView(last) : null);
             if (!cp || !view) return;
-            cardsG.appendChild(infoCard(s, view, APP.openViews[s] ? null : last.order, cp, s === role));
+            // In an open week: the order placed for it, if any; otherwise last week's.
+            const order = APP.openViews[s] ? APP.submittedOrders[s] : last.order;
+            cardsG.appendChild(infoCard(s, view, order, cp, s === role));
         });
     }
 

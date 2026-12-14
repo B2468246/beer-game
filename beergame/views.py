@@ -19,11 +19,11 @@ from typing import Callable, Optional
 
 from . import access, agents
 from .access import Viewer
-from .config import RETAILER, ROLES
+from .config import ROLES
 from .guide import student_guide
 from .results import (compute_prizes, get_teams_summary, player_standings, seat_player_name,
                       teams_overview)
-from .store import state
+from .store import state, weeks_recorded
 from .teams import mixed_human_roles, team_plan_note, team_sizes
 
 
@@ -42,15 +42,16 @@ def game_number() -> int:
 
 
 def games_played() -> int:
-    """Games begun in this session, the current one included, for the games limit.
-    Games removed with "Remove all players" still count."""
-    return state.get("games_cleared", 0) + game_number()
+    """Games played in this session for the games limit: the archived ones, the
+    current one if it runs or has a week played, and those removed with "Remove all
+    players". A game ended before its first week does not count."""
+    current = state["phase"] == "playing" or weeks_played() > 0
+    return state.get("games_cleared", 0) + len(state.get("game_history", [])) + int(current)
 
 
 def weeks_played() -> int:
     """Weeks of the current game whose orders are placed (all teams play in step)."""
-    return max((len(records.get(RETAILER, [])) for records in state["rounds_data"].values()),
-               default=0)
+    return weeks_recorded(state["rounds_data"])
 
 
 def player_info(player: dict) -> dict:
@@ -159,8 +160,8 @@ def student_settings() -> dict:
 
 
 def prizes() -> Optional[dict]:
-    """The prizes of the finished game, or None while it runs."""
-    if not _revealed():
+    """The prizes of the finished game, or None while it runs or if no week was played."""
+    if not _revealed() or not weeks_played():
         return None
     return compute_prizes(get_teams_summary(), state["settings"]["individual_prizes"])
 
@@ -344,6 +345,14 @@ def _unchanged(msg: dict, pid: str) -> dict:
     return msg
 
 
+def order_counts(counts: dict) -> dict:
+    """How many orders of the open week are in, for a student: nothing while the other
+    seats are hidden, since the counts would tell how many students play."""
+    if partners_hidden():
+        return {k: v for k, v in counts.items() if k not in ("orders_received", "orders_expected")}
+    return counts
+
+
 STUDENT_MESSAGES: dict[str, Callable[[dict, str], dict]] = {
     "player_joined": _counts("player_count"),
     "game_started": _game_started,
@@ -354,7 +363,7 @@ STUDENT_MESSAGES: dict[str, Callable[[dict, str], dict]] = {
     "game_begin": _unchanged,
     "round_processing": _unchanged,
     "order_request": _order_request,
-    "order_submitted": _unchanged,
+    "order_submitted": lambda msg, pid: order_counts(msg),
     "round_complete": _round_complete,
     "game_finished": _game_finished,
     "game_paused": _counts(),

@@ -193,6 +193,13 @@ def validate_settings(update: object) -> dict:
     return {key: checks[key](key, value) for key, value in update.items()}
 
 
+def check_settings_together(settings: dict) -> None:
+    """Rules between settings, checked on the settings as they would be after an update."""
+    if settings["warm_up_weeks"] >= settings["rounds"]:
+        raise InvalidInput(f"{LABELS['warm_up_weeks']} must be fewer than the weeks per game "
+                           f"({settings['rounds']}), so that players decide at least one week.")
+
+
 def fit_defaults(settings: dict) -> None:
     """Lower default settings that exceed the configured limits (new sessions only)."""
     settings["rounds"] = min(settings["rounds"], _limits.max_rounds)

@@ -28,7 +28,7 @@ from .agents import AgentUnavailableError, Seat
 from .config import HUMAN_ORDER_TIMEOUT_SECONDS, ROLES, WEEK_PAUSE_SECONDS
 from .engine import (generate_demand_sequence, new_team_state, place_orders, seat_view,
                      stage_demands, start_week)
-from .results import compute_prizes, get_teams_summary, player_standings
+from .results import get_teams_summary, player_standings
 from .store import bound_session, current_session_id, save_state, state
 from .teams import (AI, HUMAN, WARM_UP, ai_seat_count, mixed_human_roles, seat_controllers,
                     team_sizes)
@@ -417,6 +417,7 @@ async def _finish_game(end: str):
     state["phase"] = "finished"
     state["open_week"] = None
     state["pause"] = None
+    state["current_round"] = views.weeks_played()   # not a week cut off before its orders
     meta = state.get("game_meta") or {}
     meta["end"] = end
     state["game_meta"] = meta
@@ -427,7 +428,7 @@ async def _finish_game(end: str):
         "teams": summaries,
         "standings": player_standings(),
         "game_num": views.game_number(),
-        "prizes": compute_prizes(summaries, state["settings"]["individual_prizes"]),
+        "prizes": views.prizes(),
         "end": end,
         "weeks_played": views.weeks_played(),
         "game_error": state.get("game_error"),

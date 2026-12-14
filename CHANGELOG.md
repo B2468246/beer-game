@@ -68,6 +68,13 @@ An English rebuild of the prototype so that instructors elsewhere can try it.
   game stay counted, error answers are not counted, a call past the limits is not sent,
   and removing all players does not reset the session's number of games. Games on an
   instructor's own key no longer use up the server's limits.
+- A refused Play again leaves the finished game on screen; a begin refused after Start
+  or Play again goes back to the lobby; the design screen has Back to lobby and Export
+  CSV. A game ended before its first week counts nowhere (no archive, prizes,
+  standings or game limit). Standings rank by team cost per week played and give equal
+  costs the same rank. An ended game shows the last week played, the student's board
+  shows the order placed for the open week, and hidden AI seats no longer show through
+  the order counts. Warm-up weeks must be fewer than the weeks per game.
 - Prompt v3: the agent gets the loads of the trucks on the road to it, as a student's
   board shows them, and the Factory agent gets in transit and in production apart. A
   teammate's trucks show no loads to students during play. The Factory's order form

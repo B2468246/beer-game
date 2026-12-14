@@ -169,6 +169,7 @@ function rankClass(i) {
 // Teams of one game, cheapest first; a click opens the cost per role.
 function teamRankingHtml(teams) {
     const sorted = [...teams].sort((a, b) => a.total_cost - b.total_cost);
+    const ranks = rankNumbers(sorted.map(t => t.total_cost));
     return sorted.map((team, i) => {
         const maxCost = Math.max(...team.roles.map(r => r.cost), 1);
         const rolesHtml = team.roles.map(r =>
@@ -179,7 +180,7 @@ function teamRankingHtml(teams) {
         ).join('');
         return `<div class="ranking-entry">
             <button class="leaderboard-item" aria-expanded="false" onclick="toggleNext(this)">
-                <span class="lb-rank ${rankClass(i)}">${i + 1}</span>
+                <span class="lb-rank ${rankClass(ranks[i] - 1)}">${ranks[i]}</span>
                 <span class="lb-info">
                     <span class="team-name">${escapeHtml(team.name)}</span>
                     <span class="team-members">${[...new Set(team.roles.map(r => r.player_name))].map(escapeHtml).join(' · ')}</span>
@@ -226,7 +227,8 @@ function renderPrizes(prizes, containerId, cardId) {
         <div class="role-winners">${roleCards}</div>` : ''}`;
 }
 
-// Players ranked over all finished games by their teams' average cost per game.
+// Players ranked over all finished games by their teams' cost per week played, so
+// games of different length compare fairly. Shown from the second game on.
 function renderStandings(standings, gameNum, containerId, cardId) {
     const card = document.getElementById(cardId);
     const body = document.getElementById(containerId);
@@ -234,10 +236,10 @@ function renderStandings(standings, gameNum, containerId, cardId) {
     if (!standings || !standings.length || gameNum < 2) { card.style.display = 'none'; return; }
     card.style.display = '';
     body.innerHTML = `<table class="data-table">
-        <thead><tr><th>Rank</th><th>Player</th><th>Games</th><th>Total team cost</th><th>Average per game</th></tr></thead>
-        <tbody>${standings.map((p, i) => `<tr${p.player_id === APP.playerId ? ' class="is-me"' : ''}>
-            <td>${i + 1}</td><td>${escapeHtml(p.name)}</td><td>${p.games}</td>
-            <td>${money(p.total_cost)}</td><td>${money(p.average_cost)}</td></tr>`).join('')}
+        <thead><tr><th>Rank</th><th>Player</th><th>Games</th><th>Weeks</th><th>Total team cost</th><th>Team cost per week</th></tr></thead>
+        <tbody>${standings.map(p => `<tr${p.player_id === APP.playerId ? ' class="is-me"' : ''}>
+            <td>${p.rank}</td><td>${escapeHtml(p.name)}</td><td>${p.games}</td><td>${p.weeks}</td>
+            <td>${money(p.total_cost)}</td><td>${money(p.cost_per_week)}</td></tr>`).join('')}
         </tbody></table>`;
 }
 
@@ -273,8 +275,11 @@ function gameEndText(result) {
     const weeks = `${result.weeks_played} week${result.weeks_played === 1 ? '' : 's'}`;
     if (result.game_error) return `${result.game_error} Weeks played: ${result.weeks_played}.`;
     if (result.end !== 'ended') return '';
-    if (!result.weeks_played) return 'You ended this game before the first week was played.';
-    return `You ended this game after ${weeks}. The results cover those weeks.`;
+    if (!result.weeks_played) {
+        return 'You ended this game before the first week was played. It does not count as a game.';
+    }
+    const cover = result.weeks_played === 1 ? 'that week' : 'those weeks';
+    return `You ended this game after ${weeks}. The results cover ${cover}.`;
 }
 
 // Instructor: the results of the finished game, from the game_finished message or

@@ -295,6 +295,10 @@
         <div class="mt-16" id="teamsOverview"></div>
         <button class="btn btn-primary btn-lg btn-block mt-20" id="beginBtn" onclick="beginGame()">Begin game</button>
         <p class="hint mt-8">You can begin at any time. A player who has not locked in plays with the instructions they locked in last time, or with the default goal (lowest total cost of the team).</p>
+        <div class="flex gap-12 wrap mt-16">
+            <button class="btn btn-outline" onclick="newGame()">Back to lobby (new teams)</button>
+            <button class="btn btn-outline" onclick="exportCsv()">Export CSV</button>
+        </div>
     </div>
 </div>
 
@@ -352,7 +356,7 @@
     </div>
     <div class="card" id="profStandingsCard" style="display:none">
         <h2>Standings across games</h2>
-        <p class="text-muted text-sm mb-12">Each player's team cost in every game played, ranked by the average per game (teams may change between games).</p>
+        <p class="text-muted text-sm mb-12">Each player's team cost in every game played, ranked by the team cost per week played (teams may change between games, and games may end early). Equal costs share a rank.</p>
         <div id="profStandingsBody" class="table-wrap"></div>
     </div>
     <div class="card">
@@ -1067,7 +1071,7 @@
     </div>
     <div class="card" id="studentStandingsCard" style="display:none">
         <h2>Standings across games</h2>
-        <p class="text-muted text-sm mb-12">Each player's team cost in every game played, ranked by the average per game.</p>
+        <p class="text-muted text-sm mb-12">Each player's team cost in every game played, ranked by the team cost per week played. Equal costs share a rank.</p>
         <div id="studentStandingsBody" class="table-wrap"></div>
     </div>
 

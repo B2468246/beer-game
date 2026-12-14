@@ -211,13 +211,14 @@ function renderSessionOverview(s) {
     const body = document.getElementById('overviewBody');
     const teams = (s.teams_summary || []).slice().sort((a, b) => a.total_cost - b.total_cost);
     if (!teams.length) { body.innerHTML = '<p class="text-muted">No weeks played yet.</p>'; return; }
+    const ranks = rankNumbers(teams.map(t => t.total_cost));
     body.innerHTML = teams.map((team, i) => {
         const roleSummary = team.roles.map(r =>
             `<span class="role-badge ${r.role}">${r.role}</span> ${escapeHtml(r.player_name)} <span class="text-muted">(${money(r.cost)})</span>`
         ).join(' · ');
         return `<div class="overview-team">
             <button class="overview-team-head" aria-expanded="false" onclick="toggleNext(this)">
-                <span class="lb-rank ${rankClass(i)}">${i + 1}</span>
+                <span class="lb-rank ${rankClass(ranks[i] - 1)}">${ranks[i]}</span>
                 <span class="overview-team-info">
                     <span class="team-name">${escapeHtml(team.name)}</span>
                     <span class="team-members">${roleSummary}</span>

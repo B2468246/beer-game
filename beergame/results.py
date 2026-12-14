@@ -2,7 +2,8 @@
 
 The Beer Game is scored by team: a team's cost is the sum of its four stages' costs,
 and the cheapest team wins the game. Across games, players are ranked by their teams'
-costs, because teams can be formed again between games.
+costs per week played, because teams can be formed again between games and a game
+can end early. A game ended before its first week counts nowhere.
 
 In the Humans + AI agents mode a seat without a player is an AI agent: its player_id
 is None and its player_name AI_SEAT_NAME. AI seats are not players, so they appear in
@@ -15,7 +16,7 @@ from typing import Optional
 
 from .config import ROLES
 from .engine import bullwhip
-from .store import state
+from .store import state, weeks_recorded
 from .teams import seat_controllers
 
 AI_SEAT_NAME = "AI agent"
@@ -74,39 +75,52 @@ def get_teams_summary() -> list[dict]:
     return summaries
 
 
+def summary_weeks(summaries: list[dict]) -> int:
+    """Weeks played in a game, from its team summaries."""
+    return max((len(r["rounds"]) for team in summaries for r in team["roles"]), default=0)
+
+
 def completed_games() -> list[list[dict]]:
-    """The team summaries of every finished game in this session, oldest first."""
+    """The team summaries of every finished game with at least one week played in this
+    session, oldest first."""
     games = [entry["teams_summary"] for entry in state.get("game_history", [])]
-    if state["phase"] == "finished" and state["rounds_data"]:
+    if state["phase"] == "finished" and weeks_recorded(state["rounds_data"]):
         games.append(get_teams_summary())
-    return games
+    return [summaries for summaries in games if summary_weeks(summaries)]
 
 
 def player_standings() -> list[dict]:
-    """Every player's team costs over the finished games, best average per game first.
+    """Every player's team costs over the finished games, lowest cost per week first.
 
-    A player's result in a game is their team's total cost. The average per game keeps
-    players comparable who played a different number of games (late joiners).
+    A player's result in a game is their team's total cost. Dividing by the weeks played
+    keeps players comparable who played a different number of games (late joiners) or
+    games of different length (ended early). Equal costs share a rank (1, 1, 3).
     """
     totals: dict[str, dict] = {}
     for summaries in completed_games():
+        weeks = summary_weeks(summaries)
         for team in summaries:
             names = {r["player_id"]: r["player_name"] for r in team["roles"]}
             for pid in team["members"]:
                 entry = totals.setdefault(pid, {"player_id": pid, "name": names.get(pid, ""),
-                                                "games": 0, "total_cost": 0.0})
+                                                "games": 0, "weeks": 0, "total_cost": 0.0})
                 entry["games"] += 1
+                entry["weeks"] += weeks
                 entry["total_cost"] += team["total_cost"]
     standings = [{**entry, "total_cost": round(entry["total_cost"], 2),
-                  "average_cost": round(entry["total_cost"] / entry["games"], 2)}
+                  "cost_per_week": round(entry["total_cost"] / entry["weeks"], 2)}
                  for entry in totals.values()]
-    standings.sort(key=lambda e: (e["average_cost"], e["name"].lower()))
+    standings.sort(key=lambda e: (e["cost_per_week"], e["name"].lower()))
+    for i, entry in enumerate(standings):
+        tied = i and entry["cost_per_week"] == standings[i - 1]["cost_per_week"]
+        entry["rank"] = standings[i - 1]["rank"] if tied else i + 1
     return standings
 
 
 def archive_current_game():
-    """Snapshot the current game's results into game_history before resetting."""
-    if not state["rounds_data"]:
+    """Snapshot the current game's results into game_history before resetting. A game
+    ended before its first week is dropped."""
+    if not weeks_recorded(state["rounds_data"]):
         return
     if "game_history" not in state:
         state["game_history"] = []

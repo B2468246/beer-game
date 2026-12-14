@@ -19,7 +19,8 @@ const APP = {
     playMode: 'ai',
     totalRounds: null,    // the number of weeks; null for students when it is not shown
     openWeek: null,       // student: the week whose order form is open
-    openViews: {},        // student: {role: seat view} of the open week's order forms
+    openViews: {},
+    submittedOrders: {},  // student: the orders placed in the open week, by role        // student: {role: seat view} of the open week's order forms
     config: null,         // GET /api/config: sign-in needs, AI availability, limits
     accessCode: null,     // instructor: kept in sessionStorage for this tab only
     uiKey: null,          // instructor's own API key (self-hosting only): page memory only
@@ -273,6 +274,11 @@ function money(amount) {
 // "Week 5", or "Week 5 of 36" when the number of weeks is shown to players.
 function weekLabel(week, total) {
     return total ? `Week ${week} of ${total}` : `Week ${week}`;
+}
+
+// Ranks of costs sorted from lowest: equal costs share a rank ([10, 10, 12] -> [1, 1, 3]).
+function rankNumbers(sortedCosts) {
+    return sortedCosts.map((cost, i) => sortedCosts.indexOf(cost) + 1);
 }
 
 // The figures a seat decides on, in the order form, on the board card and in the

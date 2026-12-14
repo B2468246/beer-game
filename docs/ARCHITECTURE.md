@@ -135,7 +135,9 @@ In the mixed mode a student's team overview (`controllers`) and team summary
 With `show_ai_roles` off (`views.partners_hidden`), a student's team overview lists
 only their own seats and the other seats carry only their role names (no name, no
 controller, members only the student), until the game is over; then the results show
-who played each seat.
+who played each seat. The counts of orders in and expected (`order_submitted`, the
+answer to `POST /api/submit-order`) are left out for students then, since they would
+tell how many students play (`views.order_counts`).
 
 `views.message_for` filters every broadcast the same way. It is deny-by-default:
 message types not listed in `STUDENT_MESSAGES` (for example settings or `live_status`)
@@ -162,13 +164,13 @@ instructions) → `playing` → `finished`. Only the instructor moves a session 
 
 | Route | Allowed in | Does |
 |---|---|---|
-| `POST /api/start` | lobby | Forms teams. AI mode opens the design phase; the human and mixed modes begin at once. |
+| `POST /api/start` | lobby | Forms teams. AI mode opens the design phase; the human and mixed modes begin at once. If that begin is refused, the session goes back to the lobby. |
 | `POST /api/begin` | designing | Begins the game whenever the instructor chooses. A player who has not locked in plays with the instructions they locked in last time, or the default objective. |
 | `POST /api/pause`, `/api/resume` | playing | No week closes while paused; players may still submit. Resume also ends a pause caused by an AI error. |
 | `POST /api/advance` | playing, a human week open | Closes the week now; missing orders become automatic orders. |
-| `POST /api/end` | playing | Cancels the week loop; the weeks played so far are the result (`game_meta.end = "ended"`). |
-| `POST /api/restart` | finished | Play again with the same teams: archives the game, keeps each player's instructions to edit, opens the design phase (AI mode) or begins at once. |
-| `POST /api/new-game` | designing, finished | Archives the game and goes back to the lobby; teams are formed again. |
+| `POST /api/end` | playing | Cancels the week loop; the weeks played so far are the result (`game_meta.end = "ended"`, `current_round` = weeks played). |
+| `POST /api/restart` | finished | Play again with the same teams: archives the game, keeps each player's instructions to edit, opens the design phase (AI mode) or begins at once. Without a design phase the limits are checked before anything changes, so a refusal keeps the results; a begin refused after that goes back to the lobby. |
+| `POST /api/new-game` | designing, finished | Archives the game and goes back to the lobby; teams are formed again. The design screen offers it as "Back to lobby", next to Export CSV. |
 | `POST /api/kick-all` | not while playing | Removes every player and every game. The removed games still count against `total_games` (`state["games_cleared"]`). |
 
 The week loop of a session runs as one task kept in `game.running_games`; `begin_game`
@@ -180,7 +182,8 @@ event per session and check their condition again whenever something changes
 (`game.wake`). If the loop crashes, the game ends with the weeks played and
 `game_error`; the instructor sees it on the results screen. A game cut off by a server
 restart ends the same way when the session is loaded again
-(`game_meta.end = "server_restart"`).
+(`game_meta.end = "server_restart"`). A finished game's `current_round` is the number
+of weeks played, never a week that was cut off before its orders were placed.
 
 **Live panel.** During play the instructor gets `live_status` messages (and `live` in
 `/api/state`): every seat of every team, whether each human seat of the open week has
@@ -208,13 +211,18 @@ AI roles and the short team, and a player with more than one role is told why.
 
 ## Results
 
-- **Ranking per game:** teams by total team cost, the cheapest first.
+- **Ranking per game:** teams by total team cost, the cheapest first; equal costs
+  share a rank (1, 1, 3; `rankNumbers` in `static/js/core.js`).
 - **Bullwhip:** for each stage, the variance of its orders divided by the variance of
   customer demand over the game (population variances; `engine.bullwhip`). It is `null`
   ("n/a") when customer demand did not vary.
-- **Standings across games:** every finished game counts the team cost for each player
-  in it; players are ranked by their average per game (`results.player_standings`), so
-  they follow players even when teams are formed again.
+- **Standings across games:** every finished game counts the team cost and the weeks
+  played for each player in it; players are ranked by their team cost per week played
+  (`results.player_standings`, field `cost_per_week`, with a shared `rank` for equal
+  costs), so they follow players even when teams are formed again, and a game ended
+  early weighs by its weeks. They are shown from the second game on.
+- **Games without weeks:** a game ended before its first week is not archived, gets no
+  prizes, and counts neither in the standings nor against `total_games`.
 - **Prizes:** the winning team of the game; with the setting `individual_prizes` and at
   least two teams also the cheapest stage per role (`results.compute_prizes`).
 - **AI seats:** in the team summaries every seat carries its `controller` (`human` or
@@ -296,7 +304,9 @@ out.
 
 `limits.validate_settings` accepts only known settings, each with type and bounds
 (rounds 1..`BEERGAME_MAX_ROUNDS`, lead time 1..4, costs 0..10 and so on); one bad value
-rejects the whole update with a 422. Settings change only in the lobby. Names are at
+rejects the whole update with a 422. `limits.check_settings_together` checks the
+settings as they would be after the update: `warm_up_weeks` must be fewer than
+`rounds`. Settings change only in the lobby. Names are at
 most 40 characters without `<`, `>` or control characters; instructions at most
 `BEERGAME_MAX_PROMPT_CHARS` per role; orders whole numbers 0..200 for the open week.
 Request bodies over 64 KB get a 413, bodies without a Content-Length a 411. Counts:

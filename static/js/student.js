@@ -210,7 +210,11 @@ function renderOrderForms(requests, week) {
     }
     APP.openWeek = week;
     APP.openViews = {};
-    requests.forEach(r => { APP.openViews[r.role] = r.view; });
+    APP.submittedOrders = {};
+    requests.forEach(r => {
+        APP.openViews[r.role] = r.view;
+        if (r.submitted != null) APP.submittedOrders[r.role] = r.submitted;
+    });
     document.getElementById('humanOrderTitle').textContent = `${weekLabel(week, APP.totalRounds)}: place your order`;
     forms.className = requests.length > 1 ? 'order-forms multi' : 'order-forms';
     forms.innerHTML = requests.map(r => orderFormHtml(r, typed[r.role])).join('');
@@ -287,24 +291,34 @@ async function submitHumanOrders() {
     for (const o of orders) {
         const r = await api('/api/submit-order', { role: o.role, round: APP.openWeek, order: o.order });
         if (r.error) { alert(r.error); submitBtn.style.display = ''; return; }
+        APP.submittedOrders[o.role] = o.order;
     }
     inputs.forEach(i => i.disabled = true);
     waiting.style.display = '';
+    refreshBoard();
 }
 
+// How many orders of the open week are in. The server leaves the counts out while the
+// other seats of the team are hidden (they would tell how many students play).
 function handleOrderSubmitted(msg) {
     const progress = document.getElementById('humanOrderProgress');
-    if (progress) {
-        progress.textContent = `(${msg.orders_received} of ${msg.orders_expected} orders in)`;
-    }
+    if (!progress) return;
+    progress.textContent = msg.orders_expected == null ? ''
+        : `(${msg.orders_received} of ${msg.orders_expected} orders in)`;
 }
 
-// The week is over: the form closes until the next week opens.
+// The week is over (or the game was ended): the form closes, and the board and the
+// header go back to the last week played.
 function closeOrderForms() {
     const panel = document.getElementById('humanOrderPanel');
     if (panel) panel.style.display = 'none';
+    const progress = document.getElementById('humanOrderProgress');
+    if (progress) progress.textContent = '';
     APP.openWeek = null;
     APP.openViews = {};
+    APP.submittedOrders = {};
+    refreshBoard();
+    if (document.getElementById('playWeek')) updatePlayHeader(boardWeek());
 }
 
 function updateStudentPlaying(msg) {
@@ -386,8 +400,9 @@ function switchRole(role) {
 // This game's ranking of teams by total cost, with the student's own team marked.
 function renderStudentResults(teams, gameNum) {
     const sorted = [...teams].sort((a, b) => a.total_cost - b.total_cost);
+    const ranks = rankNumbers(sorted.map(t => t.total_cost));
     const myTeam = sorted.find(t => t.id === APP.teamId);
-    const rank = myTeam ? sorted.indexOf(myTeam) + 1 : null;
+    const rank = myTeam ? ranks[sorted.indexOf(myTeam)] : null;
     document.getElementById('studentFinalRank').innerHTML = myTeam ? `
         <div class="rank-big">Rank ${rank} of ${sorted.length}</div>
         <p class="lead">${escapeHtml(myTeam.name)}: team cost ${money(myTeam.total_cost)}</p>` : '';
@@ -395,7 +410,7 @@ function renderStudentResults(teams, gameNum) {
     document.getElementById('studentLeaderboard').innerHTML = sorted.map((team, i) => {
         const isMe = team.id === APP.teamId;
         return `<div class="leaderboard-item${isMe ? ' is-me' : ''}">
-            <div class="lb-rank ${rankClass(i)}">${i + 1}</div>
+            <div class="lb-rank ${rankClass(ranks[i] - 1)}">${ranks[i]}</div>
             <div class="lb-info"><div class="team-name">${escapeHtml(team.name)}${isMe ? ' (your team)' : ''}</div></div>
             <div class="lb-cost">${money(team.total_cost)}</div>
         </div>`;

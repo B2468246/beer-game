@@ -119,6 +119,13 @@ def save_state() -> None:
         print(f"[persist] save failed for {sid}: {e}")
 
 
+def weeks_recorded(rounds_data: dict) -> int:
+    """Weeks whose orders are placed in a game's records ({team: {role: [record]}}); all
+    teams play in step."""
+    return max((len(rows) for records in rounds_data.values() for rows in records.values()),
+               default=0)
+
+
 SERVER_RESTART_DETAIL = ("The server restarted during this game. "
                          "The weeks played so far are kept.")
 
@@ -129,6 +136,7 @@ def _end_interrupted_game(snapshot: dict) -> None:
     snapshot["phase"] = "finished"
     snapshot["pause"] = None
     snapshot["open_week"] = None
+    snapshot["current_round"] = weeks_recorded(snapshot.get("rounds_data") or {})
     snapshot["game_error"] = SERVER_RESTART_DETAIL
     if snapshot.get("game_meta"):
         snapshot["game_meta"]["end"] = "server_restart"

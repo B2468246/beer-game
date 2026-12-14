@@ -263,6 +263,7 @@ async def create_session(body: dict):
     snap = make_empty_session(sid, name=name, owner_token_hash=access.secret_hash(owner_token))
     limits.fit_defaults(snap["settings"])
     snap["settings"].update(settings)
+    limits.check_settings_together(snap["settings"])
     if not (agents.runtime().available or api_key):
         # Without AI the session starts in human mode; asking for AI is an error.
         if settings.get("play_mode", "human") != "human":
@@ -321,6 +322,7 @@ async def update_settings(body: dict):
     if state["phase"] != "lobby":
         return conflict("Settings can only be changed in the lobby.")
     update = limits.validate_settings(body)
+    limits.check_settings_together({**state["settings"], **update})
     if update.get("play_mode", "human") != "human" and not views.ai_status()["available"]:
         raise InvalidInput(access.policy().ai_unavailable_reason())
     state["settings"].update(update)
@@ -408,6 +410,7 @@ async def start_game():
     if not game.needs_design_phase():
         refusal = await game.begin_game()
         if refusal:
+            await _back_to_lobby()
             return conflict(refusal)
     return {"teams": teams_info}
 
@@ -540,7 +543,7 @@ async def submit_order(body: dict, player_id: str = Depends(player)):
     if isinstance(submitted_week, bool) or submitted_week != week:
         return conflict(f"This order is for another week; the open week is week {week}.")
     counts = await game.submit_human_order(team["id"], body["role"], order)
-    return {"status": "ok", **counts}
+    return {"status": "ok", **views.order_counts(counts)}
 
 
 # ── After a game ─────────────────────────────────────────────────────────────
@@ -565,9 +568,12 @@ async def restart_game():
     """
     if state["phase"] != "finished":
         return conflict("You can play again once the game has finished.")
-    no_more = game.no_more_games()
-    if no_more:
-        return conflict(no_more)
+    # Without a design phase the game begins at once: check now, before the finished
+    # game is archived, so a refusal leaves the results on screen.
+    refusal = (game.no_more_games() if game.needs_design_phase()
+               else game.cannot_start(game.formed_team_sizes()))
+    if refusal:
+        return conflict(refusal)
     await _clear_for_next_game()
     state["phase"] = "designing"
     save_state()
@@ -575,6 +581,7 @@ async def restart_game():
     if not game.needs_design_phase():
         refusal = await game.begin_game()
         if refusal:
+            await _back_to_lobby()
             return conflict(refusal)
         return {"status": "running"}
     return {"status": "designing"}
@@ -589,6 +596,12 @@ async def new_game():
     if no_more:
         return conflict(no_more)
     await _clear_for_next_game()
+    await _back_to_lobby()
+    return {"status": "lobby"}
+
+
+async def _back_to_lobby() -> None:
+    """The lobby with every player and no teams; the next start forms new teams."""
     state["phase"] = "lobby"
     state["teams"] = []
     for p in state["players"].values():
@@ -596,7 +609,6 @@ async def new_game():
         p["custom_prompts"] = {}
     save_state()
     await broadcast({"type": "new_game", "player_count": len(state["players"])})
-    return {"status": "lobby"}
 
 
 @app.post("/api/kick-all")
