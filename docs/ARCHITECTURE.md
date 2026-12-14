@@ -169,7 +169,7 @@ instructions) → `playing` → `finished`. Only the instructor moves a session 
 | `POST /api/pause`, `/api/resume` | playing | No week closes while paused; players may still submit. Resume also ends a pause caused by an AI error. |
 | `POST /api/advance` | playing, a human week open | Closes the week now; missing orders become automatic orders. |
 | `POST /api/end` | playing | Cancels the week loop; the weeks played so far are the result (`game_meta.end = "ended"`, `current_round` = weeks played). |
-| `POST /api/restart` | finished | Play again with the same teams: archives the game, keeps each player's instructions to edit, opens the design phase (AI mode) or begins at once. Without a design phase the limits are checked before anything changes, so a refusal keeps the results; a begin refused after that goes back to the lobby. |
+| `POST /api/restart` | finished | Play again with the same teams: archives the game, keeps each player's instructions to edit, opens the design phase (AI mode) or begins at once. In every mode the limits of a start (games left, AI calls and budget) are checked before anything changes, so a refusal keeps the results and, in the AI mode, comes before the students rewrite their instructions; Begin checks them again. A begin refused right after Play again (no design phase) goes back to the lobby. |
 | `POST /api/new-game` | designing, finished | Archives the game and goes back to the lobby; teams are formed again. The design screen offers it as "Back to lobby", next to Export CSV. |
 | `POST /api/kick-all` | not while playing | Removes every player and every game. The removed games still count against `total_games` (`state["games_cleared"]`). |
 

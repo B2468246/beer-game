@@ -580,10 +580,11 @@ async def restart_game():
     """
     if state["phase"] != "finished":
         return conflict("You can play again once the game has finished.")
-    # Without a design phase the game begins at once: check now, before the finished
-    # game is archived, so a refusal leaves the results on screen.
-    refusal = (game.no_more_games() if game.needs_design_phase()
-               else game.cannot_start(game.formed_team_sizes()))
+    # Check the same limits as a start now, before the finished game is archived, so a
+    # refusal leaves the results on screen; in the AI agents mode it comes before the
+    # students rewrite their instructions. Begin checks again: other games may have used
+    # up the AI calls in the meantime.
+    refusal = game.cannot_start(game.formed_team_sizes())
     if refusal:
         return conflict(refusal)
     await _clear_for_next_game()

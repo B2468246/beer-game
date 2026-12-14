@@ -16,7 +16,7 @@ from beergame.results import player_standings
 from beergame.store import bound_session, load_all_sessions, make_empty_session, save_state, sessions
 from beergame.views import message_for
 from support import (ROLES, create_session, get_state, instructor_post, join_players,
-                     player_post, start, submit_week, wait_for_state)
+                     player_post, start, start_ai_game, submit_week, wait_for_state)
 from test_parity import run_core_js
 
 INDEX_HTML = Path(__file__).resolve().parent.parent / "static" / "index.html"
@@ -58,6 +58,25 @@ def test_play_again_refused_by_the_ai_limit_changes_nothing(start_app):
     after = get_state(client, sid)
     assert after["phase"] == "finished" and after["game_history"] == []
     assert after["teams_summary"] == before["teams_summary"]
+
+
+def test_play_again_in_the_ai_mode_is_refused_before_the_design_phase(start_app):
+    """R-V3-01a: the refusal comes at Play again, not at Begin after students rewrote
+    their instructions."""
+    client = start_app(BEERGAME_MAX_AI_CALLS="40", **FAKE)
+    sid = create_session(client, play_mode="ai", rounds=6)
+    start_ai_game(client, sid)
+    before = wait_for_state(client, sid, lambda s: s["phase"] == "finished")
+    assert before["ai_usage"]["limits"]["calls_left"] == 40 - 4 * 6
+
+    refused = instructor_post(client, sid, "/api/restart")
+
+    assert refused.status_code == 409
+    assert "AI calls" in refused.json()["error"]
+    after = get_state(client, sid)
+    assert after["phase"] == "finished" and after["game_history"] == []
+    assert after["teams_summary"] == before["teams_summary"]
+    assert after["progress"] == before["progress"]
 
 
 def test_a_begin_refused_after_start_returns_to_the_lobby(client, monkeypatch):

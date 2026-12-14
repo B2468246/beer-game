@@ -74,9 +74,10 @@ An English rebuild of the prototype so that instructors elsewhere can try it.
 - `scripts/run-local.sh`: a variable set on the command line wins over `.env`. The
   README clones the `english-prototype` branch, says that a lone tester in Humans + AI
   agents plays the first ticked role, and that all teams play each week together.
-- A refused Play again leaves the finished game on screen; a begin refused after Start
-  or Play again goes back to the lobby; the design screen has Back to lobby and Export
-  CSV. A game ended before its first week counts nowhere (no archive, prizes,
+- A refused Play again leaves the finished game on screen (in the AI agents mode the
+  refusal comes at Play again, before the design phase, not at Begin); a begin refused
+  after Start or Play again goes back to the lobby; the design screen has Back to lobby
+  and Export CSV. A game ended before its first week counts nowhere (no archive, prizes,
   standings or game limit). Standings rank by team cost per week played and give equal
   costs the same rank. An ended game shows the last week played, the student's board
   shows the order placed for the open week, and hidden AI seats no longer show through
