@@ -5,8 +5,8 @@ prototype.
 
 ## 0.2.1 (2026-12-14): Claude Haiku 5.5
 
-- The AI agents now use **Claude Haiku 5.5** (`claude-haiku-5-5`) at low effort, with an
-  output cap of 2,000 tokens that leaves room for its thinking. It costs a tenth of
+- The AI agents now use **Claude Haiku 5.5** (`claude-haiku-5-5`) at medium effort, with
+  an output cap of 4,000 tokens that leaves room for its thinking. It costs a tenth of
   Claude Haiku 4.5 per token.
 - New setting `BEERGAME_EFFORT`. The output cap and the prices for the cost estimate
   now follow the model, so `BEERGAME_MODEL=claude-haiku-4-5-20251001` brings back the

@@ -222,16 +222,16 @@ def test_model_and_output_tokens_come_from_the_environment(monkeypatch):
                               "prompt_version": "v3", "max_output_tokens": 300, "effort": None}
 
 
-def test_default_model_is_haiku_5_5_with_low_effort_and_its_prices(monkeypatch):
+def test_default_model_is_haiku_5_5_with_medium_effort_and_its_prices(monkeypatch):
     for name in ("BEERGAME_MODEL", "BEERGAME_MAX_OUTPUT_TOKENS", "BEERGAME_EFFORT",
                  "BEERGAME_PRICE_IN_PER_MTOK", "BEERGAME_PRICE_OUT_PER_MTOK"):
         monkeypatch.delenv(name, raising=False)
 
     ai = AgentRuntime.from_env()
 
-    assert (ai.model, ai.max_output_tokens, ai.effort) == ("claude-haiku-5-5", 2000, "low")
+    assert (ai.model, ai.max_output_tokens, ai.effort) == ("claude-haiku-5-5", 4000, "medium")
     assert (ai.meter.prices.in_per_mtok, ai.meter.prices.out_per_mtok) == (0.10, 0.50)
-    assert ai.meter.max_output_tokens == 2000
+    assert ai.meter.max_output_tokens == 4000
 
 
 def test_haiku_4_5_keeps_its_own_defaults_and_sends_no_effort(monkeypatch):
@@ -247,7 +247,8 @@ def test_haiku_4_5_keeps_its_own_defaults_and_sends_no_effort(monkeypatch):
     assert "effort" not in ai.output_config()
 
 
-@pytest.mark.parametrize("value, expected", [("medium", "medium"), ("none", None), ("OFF", None)])
+@pytest.mark.parametrize("value, expected", [("low", "low"), ("high", "high"), ("none", None),
+                                             ("OFF", None)])
 def test_effort_comes_from_the_environment(monkeypatch, value, expected):
     monkeypatch.delenv("BEERGAME_MODEL", raising=False)
     monkeypatch.setenv("BEERGAME_EFFORT", value)
@@ -266,15 +267,15 @@ def test_an_unknown_effort_stops_the_server(monkeypatch):
 async def test_haiku_5_5_request_shape(fake_anthropic):
     fake_anthropic.responder = lambda body: answer(10)
 
-    decision = await runtime(model="claude-haiku-5-5", max_output_tokens=2000,
-                             effort="low").decide(seat(), SESSION)
+    decision = await runtime(model="claude-haiku-5-5", max_output_tokens=4000,
+                             effort="medium").decide(seat(), SESSION)
 
     (body,) = fake_anthropic.requests
     assert decision.order == 10
     assert body["model"] == "claude-haiku-5-5"
-    assert body["max_tokens"] == 2000
+    assert body["max_tokens"] == 4000
     assert body["output_config"] == {"format": {"type": "json_schema", "schema": ANSWER_SCHEMA},
-                                     "effort": "low"}
+                                     "effort": "medium"}
     assert not {"temperature", "top_p", "top_k", "thinking"} & set(body)
 
 

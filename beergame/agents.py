@@ -8,8 +8,8 @@ How the request stays valid (anthropic==2.20.0, default model claude-haiku-5-5):
   is a new agent version anyway (new prompt, structured answer).
 - Claude Haiku 5.5 thinks by default (adaptive thinking), and its thinking counts toward
   `max_tokens`. The request leaves `thinking` unset and sends `output_config.effort`
-  "low", as the migration guide advises for short answers, with room for thinking in
-  `max_tokens` (2000). Text is read by block type, so leading thinking blocks parse.
+  "medium" (the model's default, set explicitly so the agent does not change if the
+  default does), with room for the thinking in `max_tokens` (4000). Text is read by block type, so leading thinking blocks parse.
   Claude Haiku 4.5 (BEERGAME_MODEL=claude-haiku-4-5-20251001) has no `effort`
   parameter, so none is sent for it; see MODEL_PROFILES. BEERGAME_EFFORT overrides
   the effort ("none" sends none).
@@ -67,10 +67,10 @@ class ModelProfile:
 
 # Matched by prefix, so dated ids such as claude-haiku-4-5-20251001 find their profile.
 MODEL_PROFILES = {
-    "claude-haiku-5-5": ModelProfile("low", 2000, 0.10, 0.50),
+    "claude-haiku-5-5": ModelProfile("medium", 4000, 0.10, 0.50),
     "claude-haiku-4-5": ModelProfile(None, 700, 1.0, 5.0),
 }
-UNKNOWN_MODEL_PROFILE = ModelProfile(None, 2000, 1.0, 5.0)
+UNKNOWN_MODEL_PROFILE = ModelProfile(None, 4000, 1.0, 5.0)
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 
 

@@ -80,7 +80,7 @@ def test_calls_cut_off_by_end_game_count_against_the_cap(start_app, monkeypatch)
     assert usage["server"]["calls"] == usage["session"]["calls"] == 4
     assert usage["limits"]["calls_left"] == 4 and usage["limits"]["calls_reserved"] == 0
     # Nobody knows what the cut-off calls used: they count at the full output budget.
-    assert usage["session"]["output_tokens"] == 4 * 2000
+    assert usage["session"]["output_tokens"] == 4 * 4000
     # The results screen gets the figures after the reservation was released.
     assert finished["ai_usage"]["limits"] == usage["limits"]
 

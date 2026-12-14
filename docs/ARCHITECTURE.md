@@ -356,16 +356,17 @@ How the request stays valid with this SDK and model (decided from the Claude API
   keeping that would need an API-version override, which the SDK docs advise against.
   Agent v2 is a new agent version anyway, so its results are not pooled with v1.
 - Claude Haiku 5.5 runs adaptive thinking by default, and thinking counts toward
-  `max_tokens`. As the migration guide advises for short answers, `thinking` is left
-  unset and `output_config.effort` is `low` (`BEERGAME_EFFORT` changes it), with a
-  `max_tokens` of 2000 that leaves room for the thinking. Text is read by content-block
+  `max_tokens`. `thinking` is left unset and `output_config.effort` is `medium`, the
+  model's default, set explicitly so the agent stays the same if the default changes
+  (`BEERGAME_EFFORT` changes it), with a `max_tokens` of 4000 that leaves room for the
+  thinking. Text is read by content-block
   type, so leading thinking blocks parse. Claude Haiku 4.5 has no `effort` parameter,
   so none is sent for it, and it keeps its cap of 700.
 - The answer `{"reasoning": str, "order": int}` comes through structured outputs
   (`output_config.format` with a JSON schema). The schema cannot bound integers, so the
   order is clamped to 0..200 in code. A `refusal` or `max_tokens` stop, or an answer that
   does not parse, counts as a failed call.
-- `max_tokens` is `BEERGAME_MAX_OUTPUT_TOKENS` (default 2000, Claude Haiku 4.5: 700); the prompt asks for at
+- `max_tokens` is `BEERGAME_MAX_OUTPUT_TOKENS` (default 4000, Claude Haiku 4.5: 700); the prompt asks for at
   most about 120 words of reasoning.
 
 ### Prompt v3

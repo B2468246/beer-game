@@ -181,7 +181,7 @@ environment variables on the service's settings pages instead.
 ## How the AI agents work
 
 - **One call per AI seat and week.** Each call goes to Claude Haiku 5.5
-  (`claude-haiku-5-5`) at low effort through the official `anthropic` Python SDK. The
+  (`claude-haiku-5-5`) at medium effort through the official `anthropic` Python SDK. The
   AI seats of a week decide in parallel.
 - **What an agent sees.** Every figure a student in the same seat sees on the order
   form: the shipment received, the order received (end-customer demand for the
@@ -233,18 +233,18 @@ short last team); the Humans mode makes no calls.
 
 Claude Haiku 5.5 costs $0.10 per million input tokens and $0.50 per million output
 tokens (prompts of up to 100,000 tokens). By the length of the prompts, a call uses
-roughly 1,300 input tokens and, with its thinking at low effort, a few hundred output
-tokens, about $0.0003, and at most about $0.0011 at the output cap of 2,000 tokens.
+roughly 1,300 input tokens and, with its thinking at medium effort, about 1,000 output
+tokens, about $0.0006, and at most about $0.0021 at the output cap of 4,000 tokens.
 These are estimates, not measurements:
 
 | One game of 36 weeks | AI calls | Estimated cost |
 |---|---|---|
-| 1 team, AI agents mode | 144 | about $0.05 (at most about $0.17) |
-| 6 teams, AI agents mode | 864 | about $0.30 (at most about $1.00) |
-| 6 teams, Humans + AI agents, students as Retailers | 648 | about $0.20 (at most about $0.75) |
+| 1 team, AI agents mode | 144 | about $0.09 (at most about $0.31) |
+| 6 teams, AI agents mode | 864 | about $0.55 (at most about $1.85) |
+| 6 teams, Humans + AI agents, students as Retailers | 648 | about $0.40 (at most about $1.40) |
 
-With Claude Haiku 4.5 ($1 and $5 per million tokens, output cap 700) the same games cost
-about seven times as much.
+With Claude Haiku 4.5 ($1 and $5 per million tokens, no thinking, output cap 700) the
+same games cost about three times as much.
 
 The instructor sees the real figures for the session in the lobby, during play and in
 the results: calls, input and output tokens and the estimated cost, plus the calls
@@ -290,8 +290,8 @@ all with their defaults. An empty value counts as not set.
 | `BEERGAME_ALLOW_UI_KEY` | off | `1` lets instructors enter their own key at sign-in, kept in memory for their sessions only. For self-hosting. |
 | `BEERGAME_FAKE_AI` | off | `1` replaces Claude with a fake agent: no key, no network, no cost. |
 | `BEERGAME_MODEL` | `claude-haiku-5-5` | Model of the AI agents. `claude-haiku-4-5-20251001` is the model of the first version. |
-| `BEERGAME_EFFORT` | `low` for Claude Haiku 5.5 | How much the model thinks: `low`, `medium`, `high`, `xhigh` or `max`; `none` sends no effort. Claude Haiku 4.5 takes none. |
-| `BEERGAME_MAX_OUTPUT_TOKENS` | 2000 (Claude Haiku 4.5: 700) | Largest answer per call in tokens, thinking included. |
+| `BEERGAME_EFFORT` | `medium` for Claude Haiku 5.5 | How much the model thinks: `low`, `medium`, `high`, `xhigh` or `max`; `none` sends no effort. Claude Haiku 4.5 takes none. |
+| `BEERGAME_MAX_OUTPUT_TOKENS` | 4000 (Claude Haiku 4.5: 700) | Largest answer per call in tokens, thinking included. |
 | `BEERGAME_MAX_AI_CALLS` | 5000 | Most AI calls per server process. |
 | `BEERGAME_AI_BUDGET_USD` | none | Optional budget in US dollars per server process. |
 | `BEERGAME_PRICE_IN_PER_MTOK` | 0.10 (Claude Haiku 4.5: 1) | Input price for the cost estimate, US dollars per million tokens. |
