@@ -13,8 +13,9 @@ retries only error answers and requests that never left this server, none of the
 billed (agents.no_retry_once_sent). It counts when it is sent and uses up one reserved
 call:
 - the API answers: its tokens are added;
-- the API answers with an error status: nothing was billed, so the call is taken back
-  and returns to the reservation (a game paused by such an error can resume);
+- the API answers with an error status, or the call never left this server (connection
+  refused, a DNS failure, after the SDK's retries): nothing was billed, so the call is
+  taken back and returns to the reservation (a game paused by such an error can resume);
 - the call is cut off (End game, shutdown) or gets no answer (a timeout, a lost
   connection, a 200 answer that is not a Message): the API may still bill it, so it
   stays counted at its worst case (the average input of the answered calls, full

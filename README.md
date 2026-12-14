@@ -246,7 +246,8 @@ per call), the game does not start and the instructor is told why. The Humans mo
 always works.
 
 A call counts as soon as it is sent. A call that the API answers with an error (a
-rejected key, an overload) is not billed and is not counted. A call cut off by End
+rejected key, an overload) is not billed and is not counted, nor is one that never
+reached the API (the connection could not be opened). A call cut off by End
 game, or one that gets no answer (a timeout, a lost connection), may still be billed,
 so it counts with the full output cap and the average input of the answered calls.
 Until its answer arrives, a call counts against the budget at that worst case, like

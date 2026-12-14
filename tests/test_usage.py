@@ -240,17 +240,20 @@ async def test_calls_of_the_demo_agent_do_not_stay_in_flight():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("network_error, kind, attempts", [
-    # The request may have reached the API (R-SEC-01a-RETRIES): it is not sent again.
-    (httpx2.ReadTimeout, "timeout", 1),
-    (httpx2.ReadError, "connection", 1),
-    (httpx2.RemoteProtocolError, "connection", 1),
-    # It never left this server: the SDK retries it.
-    (httpx2.ConnectError, "connection", 4),
-    (httpx2.ConnectTimeout, "timeout", 4),
+@pytest.mark.parametrize("network_error, kind, attempts, billable", [
+    # The request may have reached the API (R-SEC-01a-RETRIES): it is not sent again,
+    # and it counts at its worst case.
+    (httpx2.ReadTimeout, "timeout", 1, True),
+    (httpx2.ReadError, "connection", 1, True),
+    (httpx2.RemoteProtocolError, "connection", 1, True),
+    # It never left this server (connection refused, a DNS failure): the SDK retries it,
+    # and when every attempt fails nothing was billed, so the call is taken back.
+    (httpx2.ConnectError, "connection", 4, False),
+    (httpx2.ConnectTimeout, "timeout", 4, False),
+    (httpx2.PoolTimeout, "timeout", 4, False),
 ])
 async def test_a_call_without_an_answer_counts_its_worst_case(fake_anthropic, network_error,
-                                                              kind, attempts):
+                                                              kind, attempts, billable):
     from beergame.agents import AgentRuntime, Seat
 
     def no_answer(body):
@@ -258,6 +261,7 @@ async def test_a_call_without_an_answer_counts_its_worst_case(fake_anthropic, ne
 
     fake_anthropic.responder = no_answer
     meter = UsageMeter(limits=Limits(max_calls=10))
+    meter.reserve("s", 2)
     ai = AgentRuntime(api_key=DUMMY_KEY, model="m", max_output_tokens=700, fake=False,
                       meter=meter)
     view = {"week": 5, "role": "Retailer", "incoming_order": 6, "incoming_shipment": 4,
@@ -268,13 +272,19 @@ async def test_a_call_without_an_answer_counts_its_worst_case(fake_anthropic, ne
     decision = await ai.decide(seat, "s")
 
     assert (decision.ai_fallback, decision.ai_error, decision.order) == (True, kind, 6)
-    # At most one request may have reached the API and been billed: one call at its
-    # worst case.
     assert len(fake_anthropic.requests) == attempts
     assert meter.session_report("s") == meter.total_report()
-    assert meter.total_report()["calls"] == 1
-    assert meter.total.input_tokens == DEFAULT_INPUT_TOKENS_PER_CALL
-    assert meter.total.output_tokens == 700
+    assert meter.in_flight == {}
+    if billable:
+        # At most one request may have reached the API and been billed: one call at its
+        # worst case.
+        assert meter.total_report()["calls"] == 1
+        assert meter.total.input_tokens == DEFAULT_INPUT_TOKENS_PER_CALL
+        assert meter.total.output_tokens == 700
+        assert meter.limits_report()["calls_reserved"] == 1
+    else:
+        assert (meter.total.calls, meter.total.input_tokens, meter.total.output_tokens) == (0, 0, 0)
+        assert meter.limits_report()["calls_reserved"] == 2   # back in the reservation
 
 
 @pytest.mark.asyncio

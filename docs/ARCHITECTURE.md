@@ -434,7 +434,10 @@ up one reserved call; the SDK's retries belong to that one call (they are error 
 or requests that never left, none of them billed). An answer adds its
 tokens (`finish_call`). An error answer (`anthropic.APIStatusError`) was not billed: the
 call is taken back and returns to the reservation (`refund_call`), so a game paused by
-a rejected key can resume. A call cut off by End game or a shutdown, and a call that
+a rejected key can resume. So is a call whose last attempt never left this server (an
+`APIConnectionError` caused by a connect error or timeout, such as a refused connection
+or a DNS failure): an earlier attempt that may have reached the API would have ended
+the call as `SentWithoutAnswer`. A call cut off by End game or a shutdown, and a call that
 got no answer (a timeout or connection error, a 200 answer that is not a Message), may
 still be billed: it stays counted
 with the average input and the full output cap (`cut_off_call`). The average input

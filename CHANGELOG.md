@@ -75,7 +75,8 @@ An English rebuild of the prototype so that instructors elsewhere can try it.
   while others have calls in flight can no longer take the budget past its limit; the
   budget left subtracts the reserved calls, as the calls left do. A request that timed
   out or lost its connection after it was sent is no longer sent again by the SDK, so
-  one call is never billed more than the one worst case it is counted at.
+  one call is never billed more than the one worst case it is counted at. A call that
+  never reached the API (connection refused, a DNS failure) is no longer counted.
 - `scripts/run-local.sh`: a variable set on the command line wins over `.env`. The
   README clones the `english-prototype` branch, says that a lone tester in Humans + AI
   agents plays the first ticked role, and that all teams play each week together.

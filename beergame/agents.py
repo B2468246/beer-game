@@ -21,9 +21,10 @@ How the request stays valid (anthropic==2.20.0, default model claude-haiku-4-5-2
   game loop turns into a pause; anything else -> a fallback order for this call only.
   A 200 answer that is not a Message (a proxy's or block page, a gateway's own JSON;
   the SDK does not validate answers) gives a fallback order too ("unexpected_response").
-- Every call is metered when it is sent (see usage.py): an error answer is taken back,
-  a call cut off by End game or left without an answer (timeout, lost connection, a
-  200 answer that is not a Message) stays counted at its worst case. A call that the
+- Every call is metered when it is sent (see usage.py): an error answer and a call
+  that never left this server (connection refused, a DNS failure) are taken back, a
+  call cut off by End game or left without an answer (timeout, lost connection, a 200
+  answer that is not a Message) stays counted at its worst case. A call that the
   server's limits no longer allow is not sent; the game pauses with kind "limit".
 """
 
@@ -313,6 +314,15 @@ class AgentRuntime:
             except SentWithoutAnswer as unanswered:  # it may have been billed
                 self.meter.cut_off_call(session_id)
                 return self._failed(unanswered.error, seat)
+            except anthropic.APIConnectionError as error:
+                # After the SDK's retries. An attempt that may have reached the API raises
+                # SentWithoutAnswer and is not retried, so if this one never left this
+                # server, no attempt was billed.
+                if isinstance(error.__cause__, NOT_SENT_ERRORS):
+                    self.meter.refund_call(session_id)
+                else:
+                    self.meter.cut_off_call(session_id)
+                return self._failed(error, seat)
             except anthropic.APIError as error:      # no usable answer: counted the same
                 self.meter.cut_off_call(session_id)
                 return self._failed(error, seat)
