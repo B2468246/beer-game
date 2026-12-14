@@ -65,9 +65,12 @@ An English rebuild of the prototype so that instructors elsewhere can try it.
 - The order box no longer suggests the incoming order.
 - Every setting is validated on the server with bounds.
 - The cost limits hold: an AI call counts as soon as it is sent, calls cut off by End
-  game stay counted, error answers are not counted, a call past the limits is not sent,
-  and removing all players does not reset the session's number of games. Games on an
-  instructor's own key no longer use up the server's limits.
+  game or left without an answer (timeout, lost connection) stay counted at their worst
+  case, error answers are not counted, a call past the limits is not sent, and removing
+  all players does not reset the session's number of games. Games on an instructor's
+  own key no longer use up the server's limits. The average input per call that the
+  budget check and the worst case use comes from answered calls only, so calls still
+  waiting for their answer no longer make the budget count too little.
 - `scripts/run-local.sh`: a variable set on the command line wins over `.env`. The
   README clones the `english-prototype` branch, says that a lone tester in Humans + AI
   agents plays the first ticked role, and that all teams play each week together.

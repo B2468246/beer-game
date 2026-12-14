@@ -13,8 +13,9 @@ are part of it). It counts when it is sent and uses up one reserved call:
 - the API answers: its tokens are added;
 - the API answers with an error status: nothing was billed, so the call is taken back
   and returns to the reservation (a game paused by such an error can resume);
-- the call is cut off (End game, shutdown): the API may still bill it, so it stays
-  counted at its worst case (average input, full output budget);
+- the call is cut off (End game, shutdown) or gets no answer (a timeout, a lost
+  connection): the API may still bill it, so it stays counted at its worst case (the
+  average input of the answered calls, full output budget);
 - a call without a reserved call left must fit the limits like a new game, otherwise
   it is not sent. The limits are therefore a hard stop.
 
@@ -27,7 +28,7 @@ from typing import Optional
 
 from .config import env_float, env_int
 
-# Assumed input size of one call when no call has been made yet (system prompt,
+# Assumed input size of one call when no call has been answered yet (system prompt,
 # week view and history are well below this).
 DEFAULT_INPUT_TOKENS_PER_CALL = 1500
 
@@ -80,6 +81,10 @@ class UsageMeter:
     sessions: dict[str, Usage] = field(default_factory=dict)
     reserved: dict[str, int] = field(default_factory=dict)  # calls held per session
     own_key: set[str] = field(default_factory=set)          # sessions on their own key
+    # The measured input of the answered calls on the server key. The average input per
+    # call comes from these alone: calls still waiting for their answer and the worst
+    # cases booked for unanswered calls are no measurements.
+    answered: Usage = field(default_factory=Usage)
 
     def uses_server_key(self, session_id: str) -> bool:
         return session_id not in self.own_key
@@ -104,6 +109,8 @@ class UsageMeter:
     def finish_call(self, session_id: str, input_tokens: int, output_tokens: int) -> None:
         """Add the tokens of an answered call."""
         self._add(session_id, 0, input_tokens, output_tokens)
+        if self.uses_server_key(session_id):
+            self.answered.add(1, input_tokens, output_tokens)
 
     def refund_call(self, session_id: str) -> None:
         """The API answered with an error, so nothing was billed: take the call back."""
@@ -112,7 +119,8 @@ class UsageMeter:
             self.reserved[session_id] += 1
 
     def cut_off_call(self, session_id: str) -> None:
-        """A call cut off before its answer may still be billed: count its worst case."""
+        """A call cut off before its answer, or one that got none (timeout, lost
+        connection), may still be billed: count its worst case."""
         self._add(session_id, 0, round(self._input_tokens_per_call()), self.max_output_tokens)
 
     def capacity_refusal(self, session_id: str, calls: int) -> Optional[str]:
@@ -161,13 +169,14 @@ class UsageMeter:
                                                                  usage.output_tokens), 4)}
 
     def _input_tokens_per_call(self) -> float:
-        """The average input of the calls so far, or an assumed size before the first."""
-        if self.total.calls > 0 and self.total.input_tokens:
-            return self.total.input_tokens / self.total.calls
+        """The average input of the answered calls, or an assumed size before the first."""
+        if self.answered.calls > 0 and self.answered.input_tokens:
+            return self.answered.input_tokens / self.answered.calls
         return DEFAULT_INPUT_TOKENS_PER_CALL
 
     def projected_cost_usd(self, calls: int) -> float:
-        """Worst-case cost of `calls` more calls: average input so far, full output budget."""
+        """Worst-case cost of `calls` more calls: average input of the answered calls,
+        full output budget."""
         return self.prices.cost_usd(calls * self._input_tokens_per_call(),
                                     calls * self.max_output_tokens)
 

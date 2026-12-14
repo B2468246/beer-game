@@ -17,8 +17,9 @@ How the request stays valid (anthropic==2.20.0, default model claude-haiku-4-5-2
   fatal (401, 402, 403, spend limit, other 4xx) -> AgentUnavailableError, which the
   game loop turns into a pause; anything else -> a fallback order for this call only.
 - Every call is metered when it is sent (see usage.py): an error answer is taken back,
-  a call cut off by End game stays counted. A call that the server's limits no longer
-  allow is not sent; the game pauses with kind "limit".
+  a call cut off by End game or left without an answer (timeout, lost connection)
+  stays counted at its worst case. A call that the server's limits no longer allow is
+  not sent; the game pauses with kind "limit".
 """
 
 import asyncio
@@ -258,6 +259,7 @@ class AgentRuntime:
                 self.meter.refund_call(session_id)   # an error answer is not billed
                 return self._failed(error, seat)
             except anthropic.APIError as error:      # no answer: it may have been billed
+                self.meter.cut_off_call(session_id)
                 return self._failed(error, seat)
             except asyncio.CancelledError:           # cut off by End game or shutdown
                 self.meter.cut_off_call(session_id)

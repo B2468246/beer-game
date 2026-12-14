@@ -397,7 +397,7 @@ seats of all teams times the weeks after warm-up, `game.projected_ai_calls`) wit
 short last team. `POST /api/start` checks the same number for the teams a start would
 form. The reservation fails with a message for the instructor if the calls used plus all
 reservations would exceed `BEERGAME_MAX_AI_CALLS` (default 5000 per process) or the
-projected cost (average input so far, the full output cap) would exceed the optional
+projected cost (average input of the answered calls, the full output cap) would exceed the optional
 `BEERGAME_AI_BUDGET_USD`. The rest of the reservation is released when the game ends,
 before the results are broadcast (`game_finished` carries the fresh `ai_usage`).
 
@@ -405,9 +405,12 @@ A call counts when it is sent (`UsageMeter.start_call`, inside the semaphore) an
 up one reserved call; the SDK's retries belong to that one call. An answer adds its
 tokens (`finish_call`). An error answer (`anthropic.APIStatusError`) was not billed: the
 call is taken back and returns to the reservation (`refund_call`), so a game paused by
-a rejected key can resume. A call cut off by End game or a shutdown may still be
-billed: it stays counted with the average input and the full output cap
-(`cut_off_call`). A timeout or connection error stays counted with no tokens. A call
+a rejected key can resume. A call cut off by End game or a shutdown, and a call that
+got no answer (a timeout or connection error), may still be billed: it stays counted
+with the average input and the full output cap (`cut_off_call`). The average input
+comes from the answered calls only (`UsageMeter.answered`), so calls still waiting for
+their answer and these worst-case bookings do not lower it; before the first answer it
+is 1,500 tokens (`DEFAULT_INPUT_TOKENS_PER_CALL`). A call
 for which no reserved call is left must fit the limits like a new game, otherwise it is
 not sent and the game pauses with kind `limit`; so the limits are a hard stop. Sessions
 on an instructor's own key (`UsageMeter.own_key`) are metered per session only and

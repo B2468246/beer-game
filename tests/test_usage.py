@@ -13,7 +13,8 @@ import httpx2
 import pytest
 
 from beergame import game
-from beergame.usage import Limits, UsageMeter
+from beergame.config import default_settings
+from beergame.usage import DEFAULT_INPUT_TOKENS_PER_CALL, Limits, UsageMeter
 from support import (DUMMY_KEY, ROLES, answer, api_error, create_session, get_state,
                      instructor_post, join_players, owner_tokens, start, start_ai_game,
                      submit_week, wait_for_state)
@@ -148,6 +149,63 @@ def test_a_refused_call_goes_back_to_the_reservation():
 
     assert meter.limits_report()["calls_reserved"] == 4
     assert meter.session_report("a")["calls"] == 0
+
+
+# ── The worst case of calls without an answer (R-SEC-01a) ────────────────────
+
+def test_calls_cut_off_before_any_answer_count_the_assumed_input_each():
+    meter = UsageMeter(limits=Limits(max_calls=1000, budget_usd=1.0))
+    meter.reserve("s", 20)
+    for _ in range(20):
+        meter.start_call("s")
+    for _ in range(20):
+        meter.cut_off_call("s")
+
+    assert meter.total.input_tokens == 20 * DEFAULT_INPUT_TOKENS_PER_CALL
+    assert meter.total.output_tokens == 20 * 700
+
+
+def test_calls_in_flight_do_not_dilute_the_average_input():
+    meter = UsageMeter(limits=Limits(max_calls=1000, budget_usd=1.0))
+    for _ in range(2):                    # two answered calls of 1,000 input tokens
+        meter.start_call("s")
+        meter.finish_call("s", 1000, 100)
+    for _ in range(6):                    # six calls still waiting for their answer
+        meter.start_call("s")
+
+    assert meter.projected_cost_usd(1) == pytest.approx((1000 * 1.0 + 700 * 5.0) / 1e6)
+    for _ in range(6):
+        meter.cut_off_call("s")
+    assert meter.total.input_tokens == 2 * 1000 + 6 * 1000
+    # The cut-off calls are bookings, not measurements: the average stays at 1,000.
+    assert meter.projected_cost_usd(1) == pytest.approx((1000 * 1.0 + 700 * 5.0) / 1e6)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("network_error", [httpx2.ReadTimeout, httpx2.ConnectError])
+async def test_a_call_without_an_answer_counts_its_worst_case(fake_anthropic, network_error):
+    from beergame.agents import AgentRuntime, Seat
+
+    def no_answer(body):
+        raise network_error("no answer")
+
+    fake_anthropic.responder = no_answer
+    meter = UsageMeter(limits=Limits(max_calls=10))
+    ai = AgentRuntime(api_key=DUMMY_KEY, model="m", max_output_tokens=700, fake=False,
+                      meter=meter)
+    view = {"week": 5, "role": "Retailer", "incoming_order": 6, "incoming_shipment": 4,
+            "on_hand": 3, "backlog": 0, "in_transit": 8, "in_transit_by_week": [4, 4],
+            "in_production": 0, "on_order": 8, "inventory_position": 11, "cost_so_far": 6.0}
+    seat = Seat(view=view, history=[], instructions="", settings=default_settings())
+
+    decision = await ai.decide(seat, "s")
+
+    assert decision.ai_fallback and decision.order == 6
+    # The request may have reached the API and been billed: one call at its worst case.
+    assert meter.session_report("s") == meter.total_report()
+    assert meter.total_report()["calls"] == 1
+    assert meter.total.input_tokens == DEFAULT_INPUT_TOKENS_PER_CALL
+    assert meter.total.output_tokens == 700
 
 
 @pytest.mark.asyncio
