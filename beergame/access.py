@@ -11,9 +11,13 @@ Only SHA-256 hashes of owner tokens and player secrets are stored.
 
 Wrong access codes are counted per client: per address for anyone, but per owner token
 for a request that carries a valid one, so guesses by others on the same network (a
-classroom) cannot lock the session's instructor out. The address is the connection's
-peer; X-Forwarded-For is used only behind a trusted proxy (BEERGAME_TRUST_PROXY=1, or
-Render, which sets RENDER), because any client can send that header.
+classroom) cannot lock the session's instructor out. Sign-in, the sessions list and a
+new session have no session of their own: there the browser sends every owner token it
+keeps (X-Owner-Tokens) and the first valid one counts. A browser without any session
+behind a blocked address has to wait until the block ends. The address is the
+connection's peer; X-Forwarded-For is used only behind a trusted proxy
+(BEERGAME_TRUST_PROXY=1, or Render, which sets RENDER), because any client can send
+that header.
 
 The server's Anthropic key (ANTHROPIC_API_KEY) is used only if an access code is set or
 BEERGAME_LOCAL=1 (a local run). Otherwise anyone who finds the site could spend it, so

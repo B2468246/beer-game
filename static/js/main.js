@@ -137,7 +137,7 @@ async function submitSignIn() {
         const code = codeInput.value.trim();
         if (!code) { error.textContent = 'Please enter the access code.'; return; }
         APP.accessCode = code;
-        const r = await api('/api/login', {}, { noSession: true });
+        const r = await api('/api/login', {}, { noSession: true, headers: ownerTokensHeader() });
         if (r.error) { APP.accessCode = null; error.textContent = r.error; return; }
         try { sessionStorage.setItem('beer_access_code', code); } catch (e) {}
         codeInput.value = '';

@@ -256,8 +256,9 @@ Other limits: at most 60 weeks per game, 60 players per session, 20 sessions on 
 server, 5 games per session, 1,500 characters of instructions per role, 40 characters
 per name and 64 KB per request. Sessions without changes for 14 days are deleted
 (never while a game runs). Ten wrong access codes within 10 minutes block an address
-for a while; an instructor whose session is open keeps working, because their own
-wrong codes are counted apart from their address.
+for a while; an instructor whose browser already has one of their sessions keeps
+working, signs in again and creates sessions, because their own wrong codes are
+counted apart from their address.
 
 ## Configuration
 
@@ -312,7 +313,10 @@ all with their defaults. An empty value counts as not set.
   sleep or redeploys.
 - Sessions are tied to the browser that created them. Clearing the browser's data
   loses access to them.
-- The instructor's access code is the only login.
+- The instructor's access code is the only login. If a classroom on the same network
+  has typed ten wrong codes, an instructor signing in from a browser that has none of
+  their sessions yet gets "Too many wrong access codes" and must wait up to 10 minutes
+  (or use another network).
 - The board is designed for laptops; phones work for placing orders.
 - No chart of orders by stage in the debrief yet.
 

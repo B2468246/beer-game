@@ -89,10 +89,12 @@ An English rebuild of the prototype so that instructors elsewhere can try it.
 - The CSV export neutralises cells that a spreadsheet would run as formulas (names,
   instructions, AI reasoning) and names its columns as the order form does.
 - Access hardening: wrong access codes from a shared classroom address no longer lock
-  out the instructor of a running game; `X-Forwarded-For` counts only behind a trusted
-  proxy; WebSocket messages are limited to 16 KiB and binary or early-closed sockets
-  are handled; a local run with a key and no access code listens on this computer
-  only; idle sessions expire after 14 days; responses forbid framing and sniffing.
+  out the instructor of a running game, nor keep an instructor whose browser has a
+  session from signing in again or creating a session; `X-Forwarded-For` counts only
+  behind a trusted proxy; WebSocket messages are limited to 16 KiB and binary or
+  early-closed sockets are handled; a local run with a key and no access code listens
+  on this computer only; idle sessions expire after 14 days; responses forbid framing
+  and sniffing.
 - The results show the AI usage after the unused calls are released; an AI error during
   the instructor's pause replaces the pause reason; shutting down with a running game
   no longer logs an error.

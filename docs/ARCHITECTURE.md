@@ -239,7 +239,13 @@ AI roles and the short team, and a player with more than one role is told why.
   wrong codes within 10 minutes from one client block further tries with a 429. A
   request with a valid owner token counts as the client `owner:<token hash>`, any
   other request as its address, so ten guesses from a shared classroom address do not
-  lock out the instructor of a running game (`access.owner_client`). The address is
+  lock out the instructor of a running game (`access.owner_client`). The routes
+  without a session (`POST /api/login`, `GET` and `POST /api/sessions`) take the first
+  valid token of `X-Owner-Tokens`, where the browser sends every token it keeps, so an
+  instructor whose browser has a session can also sign in again (a new tab) and create
+  sessions (`api.instructor_access`). A forged token is no valid token and counts as
+  the address; a browser without any session behind a blocked address waits until the
+  block ends. The address is
   the peer; the last `X-Forwarded-For` hop is used only behind a trusted proxy
   (`BEERGAME_TRUST_PROXY=1`, or the `RENDER` variable Render sets), since any client
   can send the header. The counter forgets clients beyond 10,000.

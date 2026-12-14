@@ -1,10 +1,14 @@
 """Attacks from the verification of the rebuild must fail.
 
-Findings SEC-02, SEC-03, SEC-04, SEC-09, SEC-10, SEC-11 (V3-08) and SEC-12.
+Findings SEC-02 (and R-SEC-02a), SEC-03, SEC-04, SEC-09, SEC-10, SEC-11 (V3-08)
+and SEC-12.
 """
 
 import json
+import shutil
+import subprocess
 import time
+from pathlib import Path
 
 import pytest
 from starlette.websockets import WebSocketDisconnect
@@ -15,6 +19,7 @@ from support import (DUMMY_KEY, as_instructor, create_session, get_state, join_p
                      owner_tokens, start)
 
 CODE = "right code"
+STATIC_JS = Path(__file__).resolve().parent.parent / "static" / "js"
 
 
 def wrong_logins(client, count=MAX_FAILED_LOGINS, **headers):
@@ -63,6 +68,125 @@ def test_an_owner_who_guesses_codes_is_blocked_too(start_app):
 
     assert blocked.status_code == 429
     assert client.post("/api/login", headers={"X-Access-Code": CODE}).status_code == 200
+
+
+def a_browser_that_owns_a_session(start_app) -> tuple:
+    """The instructor created a session in this browser (its token is kept), then a
+    classroom on the same address guessed codes. Returns (client, owner token)."""
+    client = start_app(BEERGAME_ACCESS_CODE=CODE)
+    client.headers["X-Access-Code"] = CODE
+    sid = create_session(client, play_mode="human", rounds=3)
+    del client.headers["X-Access-Code"]
+    wrong_logins(client)
+    return client, owner_tokens[sid]
+
+
+def test_the_classroom_does_not_block_sign_in_in_a_browser_that_owns_a_session(start_app):
+    """R-SEC-02a: a new tab has the owner tokens but must sign in again."""
+    client, token = a_browser_that_owns_a_session(start_app)
+    tokens = {"X-Owner-Tokens": f"not-a-token, {token}"}
+
+    assert client.post("/api/login", headers={"X-Access-Code": CODE, **tokens}).status_code == 200
+    created = client.post("/api/sessions", json={"name": "Next class"},
+                          headers={"X-Access-Code": CODE, **tokens})
+    assert created.status_code == 200
+    assert client.get("/api/sessions", headers={"X-Access-Code": CODE, **tokens}).status_code == 200
+
+
+def test_forged_owner_tokens_get_no_way_around_the_block(start_app):
+    client, _ = a_browser_that_owns_a_session(start_app)
+
+    for forged in ["", "forged-token", "a" * 32 + ",b"]:
+        headers = {"X-Access-Code": CODE, "X-Owner-Tokens": forged}
+        assert client.post("/api/login", headers=headers).status_code == 429
+        assert client.post("/api/sessions", json={}, headers=headers).status_code == 429
+
+
+def test_a_blocked_address_without_owner_tokens_waits_even_with_the_right_code(start_app):
+    client, _ = a_browser_that_owns_a_session(start_app)
+
+    assert client.post("/api/login", headers={"X-Access-Code": CODE}).status_code == 429
+    assert client.post("/api/sessions", json={"name": "x"},
+                       headers={"X-Access-Code": CODE}).status_code == 429
+
+
+def test_wrong_codes_with_an_owner_token_count_for_that_owner(start_app):
+    client = start_app(BEERGAME_ACCESS_CODE=CODE)
+    client.headers["X-Access-Code"] = CODE
+    sid = create_session(client, rounds=2)
+    del client.headers["X-Access-Code"]
+    tokens = {"X-Owner-Tokens": owner_tokens[sid]}
+
+    wrong_logins(client, **tokens)
+
+    assert client.post("/api/login", headers={"X-Access-Code": CODE, **tokens}).status_code == 429
+    assert client.post("/api/sessions", json={},
+                       headers={"X-Access-Code": CODE, **tokens}).status_code == 429
+    # The address itself is not blocked: the guesses counted for that owner.
+    assert client.post("/api/login", headers={"X-Access-Code": CODE}).status_code == 200
+
+
+def test_the_page_sends_its_owner_tokens_to_sign_in_and_create_a_session():
+    """Sign-in and New session send every owner token this browser keeps."""
+    sent = run_instructor_js("""
+        localStorage.setItem('beer_owner_tokens', JSON.stringify({s1: 'tok1', s2: 'tok2'}));
+        APP.config = {access_code_required: true, ui_key_allowed: false,
+                      ai: {available: true}, limits: {}};
+        // The stand-in page has no screens to show afterwards: those errors do not matter.
+        await submitSignIn().catch(() => {});
+        await confirmCreateSession().catch(() => {});
+    """)
+
+    login = next(r for r in sent if r["url"] == "/api/login")
+    create = next(r for r in sent if r["url"] == "/api/sessions" and r["method"] == "POST")
+    for request in (login, create):
+        assert request["headers"]["X-Owner-Tokens"] == "tok1,tok2"
+        assert request["headers"]["X-Access-Code"] == "right code"
+
+
+def run_instructor_js(body: str) -> list[dict]:
+    """Run the instructor's scripts in node with a stand-in page; returns the requests
+    sent with fetch as {url, method, headers}."""
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    files = [str(STATIC_JS / name) for name in ("core.js", "ws.js", "sessions.js", "main.js")]
+    script = r"""
+const vm = require('vm'), fs = require('fs');
+const sent = [];
+function storage() {
+    const items = new Map();
+    return { getItem: k => items.has(k) ? items.get(k) : null,
+             setItem: (k, v) => items.set(k, String(v)), removeItem: k => items.delete(k) };
+}
+// Every element is a stand-in whose text fields read 'right code'.
+function element() {
+    return new Proxy(function () {}, {
+        get: (target, key) => key === 'then' || typeof key === 'symbol' ? undefined
+            : key === 'value' ? 'right code' : key === 'style' ? {} : element(),
+        set: () => true,
+        apply: () => element(),
+    });
+}
+const ctx = {
+    console, setTimeout, clearTimeout, setInterval, clearInterval, URLSearchParams,
+    localStorage: storage(), sessionStorage: storage(), document: element(),
+    location: { search: '', origin: 'http://localhost' }, alert: () => {}, prompt: () => null,
+    fetch: async (url, opts) => {
+        sent.push({ url, method: opts.method, headers: opts.headers });
+        return { ok: true, status: 200,
+                 json: async () => ({ session_id: 'new', owner_token: 'tok3', sessions: [] }) };
+    },
+};
+ctx.window = ctx;
+vm.createContext(ctx);
+for (const file of process.argv.slice(1)) vm.runInContext(fs.readFileSync(file, 'utf8'), ctx);
+vm.runInContext('(async () => {' + BODY + '})()', ctx)
+    .catch(() => {})
+    .then(() => console.log(JSON.stringify(sent)));
+""".replace("BODY", json.dumps(body))
+    out = subprocess.run(["node", "-e", script, *files], capture_output=True, text=True,
+                         check=True, timeout=30)
+    return json.loads(out.stdout)
 
 
 def test_the_websocket_says_why_it_refuses_a_code(start_app):

@@ -43,6 +43,13 @@ function saveOwnerTokens(tokens) {
     try { localStorage.setItem('beer_owner_tokens', JSON.stringify(tokens)); } catch (e) {}
 }
 function saveOwnerToken(sid, token) { saveOwnerTokens({ ...ownerTokens(), [sid]: token }); }
+// Every owner token of this browser, for the requests without a session: the sessions
+// list, sign-in and New session. With a valid one the server counts wrong access codes
+// for this instructor, so guesses from a shared classroom address cannot block them.
+function ownerTokensHeader() {
+    const tokens = Object.values(ownerTokens()).join(',');
+    return tokens ? { 'X-Owner-Tokens': tokens } : {};
+}
 function forgetOwnerToken(sid) {
     const tokens = ownerTokens();
     delete tokens[sid];

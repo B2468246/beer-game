@@ -139,9 +139,23 @@ def bound_session_id() -> str:
     return sid
 
 
-def instructor_access(request: Request) -> None:
-    """The access code, when one is set; wrong codes count per address."""
-    check_access_code(request, None)
+def owned_sessions(request: Request) -> list[tuple[dict, str]]:
+    """(session, owner token) for every token in X-Owner-Tokens (comma-separated, all
+    the tokens the browser keeps) that owns a session, in the order sent."""
+    tokens = [t.strip() for t in request.headers.get(OWNER_TOKENS_HEADER, "").split(",")
+              if t.strip()]
+    return [(s, token) for token in tokens for s in sessions.values() if access.owns(s, token)]
+
+
+def instructor_access(request: Request) -> list[tuple[dict, str]]:
+    """The access code, when one is set, for the routes without a session (sign-in, the
+    sessions list, a new session). Wrong codes count per address, or per owner if the
+    browser sends a valid owner token, so a classroom guessing codes on the same address
+    cannot block an instructor whose browser already has a session. Returns the sessions
+    the browser owns."""
+    owned = owned_sessions(request)
+    check_access_code(request, owned[0][1] if owned else None)
+    return owned
 
 
 def check_access_code(request: Request, valid_owner_token: Optional[str]) -> None:
@@ -220,9 +234,7 @@ def _session_summary(snap: dict) -> dict:
 @app.get("/api/sessions")
 async def list_sessions(request: Request):
     """The sessions whose owner tokens this browser holds (X-Owner-Tokens, comma-separated)."""
-    tokens = [t.strip() for t in request.headers.get(OWNER_TOKENS_HEADER, "").split(",") if t.strip()]
-    owned = [(s, token) for s in sessions.values() for token in tokens if access.owns(s, token)]
-    check_access_code(request, owned[0][1] if owned else None)
+    owned = instructor_access(request)
     items = [_session_summary(s) for s, _ in owned]
     items.sort(key=lambda s: s.get("updated_at") or 0, reverse=True)
     return {"sessions": items}

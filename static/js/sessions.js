@@ -31,9 +31,7 @@ function rememberedOpenSession() {
 // The server lists only the sessions whose owner tokens this browser holds.
 async function refreshSessionsList() {
     const tokens = ownerTokens();
-    const r = await api('/api/sessions', null, {
-        noSession: true, headers: { 'X-Owner-Tokens': Object.values(tokens).join(',') },
-    });
+    const r = await api('/api/sessions', null, { noSession: true, headers: ownerTokensHeader() });
     if (refusedAccess(r)) return;
     const list = document.getElementById('sessionsList');
     const empty = document.getElementById('noSessionsMsg');
@@ -85,7 +83,7 @@ async function confirmCreateSession() {
     const name = document.getElementById('newSessionName').value.trim();
     const body = { name };
     if (APP.uiKey) body.api_key = APP.uiKey;
-    const r = await api('/api/sessions', body, { noSession: true });
+    const r = await api('/api/sessions', body, { noSession: true, headers: ownerTokensHeader() });
     if (r.status === 401) closeCreateSessionDialog();
     if (refusedAccess(r)) return;
     if (r.error) { alert(r.error); return; }
