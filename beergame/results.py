@@ -98,6 +98,7 @@ def archive_current_game():
         "rounds_data": state["rounds_data"],
         "teams_summary": summaries,
         "total_rounds": state["settings"]["rounds"],
+        "meta": state.get("game_meta"),
     })
 
 

@@ -9,8 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import game, ws
-from .agents import get_api_key, set_api_key
+from . import agents, game, ws
 from .config import STATIC_DIR, default_settings
 from .engine import generate_demand_sequence
 from .export import results_csv
@@ -25,7 +24,11 @@ from .ws import broadcast
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     load_all_sessions()
+    ai = agents.start_runtime()
+    for sid, snap in sessions.items():
+        ai.meter.restore_session(sid, snap.get("ai_usage"))
     yield
+    await agents.stop_runtime()
 
 
 app = FastAPI(lifespan=lifespan)
@@ -56,7 +59,7 @@ async def post_api_key(body: dict):
     key = (body.get("api_key") or "").strip()
     if not key:
         return JSONResponse({"error": "API key required"}, status_code=400)
-    set_api_key(key)
+    agents.runtime().set_api_key(key)
     return {"ok": True}
 
 
@@ -79,7 +82,7 @@ async def list_sessions():
     """Every session the instructor can resume or inspect, newest first."""
     items = [_session_summary(s) for s in sessions.values()]
     items.sort(key=lambda s: s.get("updated_at") or 0, reverse=True)
-    return {"sessions": items, "api_key_set": bool(get_api_key())}
+    return {"sessions": items, "api_key_set": agents.runtime().available}
 
 
 @app.post("/api/sessions")
@@ -87,8 +90,8 @@ async def create_session(body: dict):
     """Create a session. The API key may be set here or earlier via /api/api-key."""
     api_key = (body.get("api_key") or "").strip()
     if api_key:
-        set_api_key(api_key)
-    if not get_api_key():
+        agents.runtime().set_api_key(api_key)
+    if not agents.runtime().available:
         return JSONResponse({"error": "API key required"}, status_code=400)
 
     name = (body.get("name") or "").strip()
@@ -289,6 +292,14 @@ async def begin_game():
     return {"status": "running"}
 
 
+@app.post("/api/resume")
+async def resume_game():
+    """The instructor resumes a game paused by an AI error."""
+    if not await game.resume_game():
+        return JSONResponse({"error": "The game is not paused"}, status_code=400)
+    return {"status": "running"}
+
+
 # ── Playing ──────────────────────────────────────────────────────────────────
 
 @app.post("/api/submit-order")
@@ -396,14 +407,19 @@ def _players_info() -> dict:
 
 
 def _visible_game_data(player_id: Optional[str]) -> tuple[dict, list]:
-    """Students only get their own team's weekly data; the instructor gets everything."""
+    """Students only get their own team's weekly data; the instructor gets everything.
+
+    The game meta (agent version, every team's instructions) is for the instructor only.
+    """
     if not player_id:
         return state["rounds_data"], state.get("game_history", [])
     own_team_id = _team_id_for_player(player_id)
     if not own_team_id:
-        return {}, [{**entry, "rounds_data": {}} for entry in state.get("game_history", [])]
+        return {}, [{**entry, "meta": None, "rounds_data": {}}
+                    for entry in state.get("game_history", [])]
     rounds_data = {own_team_id: state["rounds_data"].get(own_team_id, {})}
-    history = [{**entry, "rounds_data": {own_team_id: entry["rounds_data"].get(own_team_id, {})}}
+    history = [{**entry, "meta": None,
+                "rounds_data": {own_team_id: entry["rounds_data"].get(own_team_id, {})}}
                for entry in state.get("game_history", [])]
     return rounds_data, history
 
@@ -417,6 +433,13 @@ async def get_state(player_id: Optional[str] = None):
     cumulative = get_cumulative_teams_summary() if state["rounds_data"] else []
     game_num = len(state.get("game_history", [])) + (1 if state["rounds_data"] else 0)
     rounds_data_out, history_out = _visible_game_data(player_id)
+    instructor_only = {} if player_id else {
+        "pause": state.get("pause"),
+        "game_meta": state.get("game_meta"),
+        "game_error": state.get("game_error"),
+        "ai_usage": {"session": agents.runtime().meter.session_report(state["session_id"]),
+                     "server": agents.runtime().meter.total_report()},
+    }
 
     return {
         "phase": state["phase"],
@@ -432,4 +455,6 @@ async def get_state(player_id: Optional[str] = None):
         "teams_summary": summaries,
         "cumulative_teams": cumulative,
         "prizes": compute_prizes(cumulative) if state["phase"] == "finished" else None,
+        "paused": bool(state.get("pause")),
+        **instructor_only,
     }

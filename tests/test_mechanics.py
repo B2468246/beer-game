@@ -64,11 +64,16 @@ def test_ai_and_human_paths_record_identical_state(client, fake_anthropic):
         play_human_game(client, create_session(client, rounds=36, play_mode="human"), orders)
     )
 
-    def without_reasoning(records):
+    decision_fields = {"reasoning", "controller", "ai_fallback", "ai_error"}
+
+    def mechanics_only(records):
         return {
-            role: [{k: v for k, v in week.items() if k != "reasoning"} for week in records[role]]
+            role: [{k: v for k, v in week.items() if k not in decision_fields}
+                   for week in records[role]]
             for role in ROLES
         }
 
     assert len(fake_anthropic.requests) == 36 * len(ROLES)
-    assert without_reasoning(ai) == without_reasoning(human)
+    assert mechanics_only(ai) == mechanics_only(human)
+    assert {week["controller"] for role in ROLES for week in ai[role]} == {"ai"}
+    assert {week["controller"] for role in ROLES for week in human[role]} == {"human"}

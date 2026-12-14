@@ -1,7 +1,10 @@
 """Helpers that drive the app through its HTTP API, like a browser would."""
 
+import json
 import re
 import time
+
+import httpx2
 
 ROLES = ["Retailer", "Wholesaler", "Distributor", "Manufacturer"]
 DUMMY_KEY = "sk-ant-dummy-local-test"
@@ -88,26 +91,58 @@ def submit_week(client, sid: str, team: dict, week: int, orders: dict) -> None:
         assert response.status_code == 200, response.text
 
 
-def play_ai_game(client, sid: str) -> dict:
-    """Join four players, lock in empty prompts, press Ready and wait for the end."""
+def start_ai_game(client, sid: str, instructions: dict = None) -> dict:
+    """Join four players, lock in their instructions ({role: text}), press Ready.
+
+    Returns the one team; the game then runs in the background.
+    """
+    instructions = instructions or {}
     player_ids = join_players(client, sid, 4)
-    start(client, sid)
+    team = start(client, sid)["teams"][0]
+    role_of = {pid: role for role, pid in team["role_map"].items()}
+    params = {"session_id": sid}
     for pid in player_ids:
-        params = {"session_id": sid}
-        assert client.post("/api/lock-in", params=params, json={"player_id": pid}).status_code == 200
+        role = role_of[pid]
+        body = {"player_id": pid, "custom_prompts": {role: instructions.get(role, "")}}
+        assert client.post("/api/lock-in", params=params, json=body).status_code == 200
         assert client.post("/api/ready", params=params, json={"player_id": pid}).status_code == 200
+    return team
+
+
+def play_ai_game(client, sid: str, instructions: dict = None) -> dict:
+    """Play a one-team AI game to the end and return the final state."""
+    start_ai_game(client, sid, instructions)
     return wait_for_state(client, sid, lambda s: s["phase"] == "finished")
+
+
+def seat_of(body: dict) -> tuple[str, int]:
+    """(role, week) of an agent request, read from its weekly message."""
+    message = body["messages"][0]["content"]
+    week, role = re.match(r"Week (\d+)\. You are the (\w+)\.", message).groups()
+    return ("Manufacturer" if role == "Factory" else role), int(week)
+
+
+def answer(order, reasoning: str = "Test answer.") -> str:
+    """An agent's structured answer as the API returns it in the text block."""
+    return json.dumps({"reasoning": reasoning, "order": order})
 
 
 def table_responder(orders: dict):
     """Fake agent reply: the order from `orders` for the week and role in the prompt."""
 
     def respond(body: dict) -> str:
-        user_message = body["messages"][0]["content"]
-        week, role = re.match(r"Round (\d+) \| Role: (\w+)", user_message).groups()
-        return f"ORDER: {orders[(role, int(week))]}\nFixed order from the test table."
+        return answer(orders[seat_of(body)], "Fixed order from the test table.")
 
     return respond
+
+
+def api_error(status: int, error_type: str, error_code: str = None) -> httpx2.Response:
+    """An API error response. retry-after-ms keeps the SDK's retries fast."""
+    error = {"type": error_type, "message": "test error"}
+    if error_code:
+        error["details"] = {"error_code": error_code}
+    return httpx2.Response(status, json={"type": "error", "error": error},
+                           headers={"retry-after-ms": "1", "request-id": "req_test"})
 
 
 def team_records(state: dict) -> dict:

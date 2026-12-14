@@ -67,6 +67,7 @@ function handleReconnect(s) {
     }
     else if (s.phase === 'playing') {
         initStudentPlayingFromState(s);
+        renderPause(s.paused);
         showScreen('screen-student-playing');
     }
     else if (s.phase === 'finished') showScreen('screen-student-results');
@@ -319,7 +320,7 @@ function renderStudentRoleData(roleData, round, totalRounds, teamsSummary) {
         <td class="order-cell">${r.order}</td>
         <td class="cost-cell">${r.cost.toFixed(2)}</td>
         <td><span class="reasoning-toggle" onclick="this.nextElementSibling.classList.toggle('open')">&#129302; AI</span>
-            <div class="reasoning-box">${r.reasoning || ''}</div></td>
+            <div class="reasoning-box">${escapeHtml(r.reasoning || '')}</div></td>
     </tr>`).join('');
 
     // Team costs

@@ -4,7 +4,8 @@ These functions only touch the team state and settings they are given. A week:
   1. every stage receives the shipment due this week;
   2. the factory's finished production enters its shipping pipeline;
   3. every stage ships to its downstream customer (new demand plus backlog);
-  4. every stage decides on an order (human or AI, outside this module);
+  4. every stage decides on an order (human or AI, outside this module), all on
+     the same post-shipping view (seat_view);
   5. orders are placed and the week's costs are booked.
 """
 
@@ -138,9 +139,40 @@ def week_cost(rs: dict, settings: dict) -> float:
     return settings["holding_cost"] * rs["inventory"] + settings["backlog_cost"] * rs["backlog"]
 
 
+def seat_view(ts: dict, role: str, week: int, demands: dict, shown_incoming: dict,
+              settings: dict) -> dict:
+    """What the player of `role` sees when deciding this week's order (after step 3).
+
+    `demands` is this week's incoming order per role (customer demand for the
+    Retailer) and `shown_incoming` the shipment received per role.
+    """
+    rs = ts[role]
+    in_transit = sum(rs["pipeline"])
+    in_production = sum(rs.get("production_queue", []))
+    return {
+        "week": week,
+        "role": role,
+        "incoming_order": demands[role],
+        "incoming_shipment": shown_incoming[role],
+        "on_hand": rs["inventory"],
+        "backlog": rs["backlog"],
+        "in_transit": in_transit,
+        "in_production": in_production,
+        "on_order": rs["outstanding"],
+        "inventory_position": (rs["inventory"] + in_transit + in_production
+                               + rs["outstanding"] - rs["backlog"]),
+        # Includes this week's holding and backlog cost, which is booked right after.
+        "cost_so_far": rs["cumulative_cost"] + week_cost(rs, settings),
+    }
+
+
 def place_orders(ts: dict, week: int, demands: dict, incoming: dict, shipped: dict,
-                 orders: dict, reasoning: dict, settings: dict) -> dict:
-    """Step 5: place every stage's order, book costs, return the week's records."""
+                 orders: dict, notes: dict, settings: dict) -> dict:
+    """Step 5: place every stage's order, book costs, return the week's records.
+
+    `notes[role]` holds extra fields for the record, such as the reasoning and
+    who decided the order.
+    """
     shown_incoming = displayed_incoming(incoming, settings)
     records = {}
     for role in ROLES:
@@ -172,8 +204,8 @@ def place_orders(ts: dict, week: int, demands: dict, incoming: dict, shipped: di
             "order": order,
             "cost": cost,
             "cumulative_cost": rs["cumulative_cost"],
-            "reasoning": reasoning[role],
             "incoming_shipment": shown_incoming[role],
+            **notes[role],
         }
     return records
 

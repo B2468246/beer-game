@@ -7,6 +7,32 @@ function initPlayingFromState(s) {
         renderLeaderboard(s.teams_summary);
         updateRoundProgress(s.current_round, s.total_rounds);
     }
+    renderPause(s.pause);
+}
+
+// Instructor: banner with the reason and a Resume button. Students: a short note.
+function renderPause(pause) {
+    const banner = document.getElementById('pauseBanner');
+    const note = document.getElementById('studentPauseNote');
+    if (APP.isStudent) {
+        if (note) note.style.display = pause ? '' : 'none';
+        return;
+    }
+    if (!banner) return;
+    banner.style.display = pause ? '' : 'none';
+    document.getElementById('pauseDetail').textContent = pause ? pause.detail : '';
+}
+
+async function resumeGame() {
+    const r = await api('/api/resume', {});
+    if (r && r.error) alert(r.error);
+}
+
+// Weeks in which an AI seat could not decide and ordered its incoming order instead.
+function fallbackBadge(rounds) {
+    const n = (rounds || []).filter(rd => rd.ai_fallback).length;
+    if (!n) return '';
+    return ` <span class="fallback-badge" title="Weeks without an AI decision: the order was the incoming order">${n} AI fallback${n === 1 ? '' : 's'}</span>`;
 }
 
 function handleRoundComplete(msg) {
@@ -39,7 +65,7 @@ function renderLeaderboard(teams) {
         const rankClass = i === 0 ? 'gold' : i === 1 ? 'silver' : i === 2 ? 'bronze' : 'other';
         const memberRows = team.roles.map(r =>
             `<div class="bar-row">
-                <div class="bar-label"><span class="role-badge ${r.role}">${r.role}</span> <span class="text-muted text-xs">${r.player_name}</span></div>
+                <div class="bar-label"><span class="role-badge ${r.role}">${r.role}</span> <span class="text-muted text-xs">${escapeHtml(r.player_name)}</span>${fallbackBadge(r.rounds)}</div>
                 <div class="bar-track"><div class="bar-fill medium" style="width:${Math.min(Math.max(roleScore(r) / Math.max(...team.roles.map(roleScore), 1) * 100, 8), 100)}%">${roleScore(r).toFixed(2)} EUR</div></div>
             </div>`
         ).join('');
@@ -259,7 +285,7 @@ function renderFinalResults(teams) {
             const c = roleScore(r);
             const pct = Math.min((c / maxCost) * 100, 100);
             return `<div class="bar-row">
-                <div class="bar-label"><span class="role-badge ${r.role}">${r.role}</span> <span class="text-muted text-xs">${r.player_name}</span></div>
+                <div class="bar-label"><span class="role-badge ${r.role}">${r.role}</span> <span class="text-muted text-xs">${escapeHtml(r.player_name)}</span>${fallbackBadge(r.rounds)}</div>
                 <div class="bar-track"><div class="bar-fill medium" style="width:${Math.max(pct, 8)}%">${c.toFixed(2)} EUR</div></div>
             </div>`;
         }).join('');

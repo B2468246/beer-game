@@ -123,9 +123,10 @@ def load_all_sessions() -> None:
                 snapshot = json.load(f)
             sid = snapshot.get("session_id") or fname.replace(".json", "")
             # A game interrupted by a restart drops back to designing; the week
-            # loop does not resume on its own.
+            # loop does not resume on its own, so neither does a pause.
             if snapshot.get("phase") == "playing":
                 snapshot["phase"] = "designing"
+                snapshot["pause"] = None
             sessions[sid] = snapshot
             loaded += 1
         except Exception as e:

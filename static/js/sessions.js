@@ -209,7 +209,7 @@ function renderOverviewTeamRounds(team) {
             const rd = (r.rounds || [])[i];
             if (!rd) continue;
             html += `<div class="overview-role-row">
-                <div class="overview-role-head"><span class="role-badge ${roleName}">${roleName}</span> ${escapeHtml(r.player_name)} — ordered <strong>${rd.order}</strong></div>
+                <div class="overview-role-head"><span class="role-badge ${roleName}">${roleName}</span> ${escapeHtml(r.player_name)} — ordered <strong>${rd.order}</strong>${rd.ai_fallback ? ' <span class="fallback-badge">AI fallback</span>' : ''}</div>
                 <div class="overview-role-stats">Demand ${rd.demand} · Stock ${rd.inventory} · Backlog ${rd.backlog} · Pipeline ${rd.pipeline} · Cost ${rd.cost.toFixed(2)} EUR</div>
                 ${rd.reasoning ? `<div class="overview-reasoning">${escapeHtml(rd.reasoning)}</div>` : ''}
             </div>`;

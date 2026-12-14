@@ -17,6 +17,24 @@ WEEK_PAUSE_SECONDS = 3
 # Human mode: how long a week waits for missing orders before filling them in.
 HUMAN_ORDER_TIMEOUT_SECONDS = 300
 
+# Largest order a player or agent can place in one week.
+MAX_ORDER = 200
+
+
+def env_flag(name: str) -> bool:
+    """True when the environment variable is set to 1, true or yes."""
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes")
+
+
+def env_int(name: str, default: int) -> int:
+    value = os.environ.get(name, "").strip()
+    return int(value) if value else default
+
+
+def env_float(name: str, default: float | None) -> float | None:
+    value = os.environ.get(name, "").strip()
+    return float(value) if value else default
+
 
 def default_settings() -> dict:
     return {
@@ -42,4 +60,6 @@ def default_settings() -> dict:
         "demand_std": 2,
         "total_games": 3,
         "play_mode": "ai",           # "ai" or "human"
+        # Players and agents are told the number of weeks only if this is on.
+        "show_total_weeks": False,
     }

@@ -37,10 +37,19 @@ function handleWSMessage(msg) {
         case 'error':
             if (msg.message === 'unknown_session') {
                 handleSessionGone();
-            } else if (msg.message === 'no_api_key') {
-                alert('⚠️ ' + (msg.detail || 'No API key set. The professor must enter an Anthropic API key before the game can start.'));
+            } else if (msg.message === 'no_api_key' && !APP.isStudent) {
+                alert(msg.detail);
+            } else if (msg.message === 'game_crashed' && !APP.isStudent) {
+                alert(msg.detail);
+                openSession(APP.sessionId);
             }
             return;
+        case 'game_paused':
+            renderPause(msg.pause);
+            break;
+        case 'game_resumed':
+            renderPause(null);
+            break;
         case 'player_joined':
             updatePlayerList(msg.players, msg.player_count);
             break;

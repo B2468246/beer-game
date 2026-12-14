@@ -4,21 +4,34 @@ All functions work on the currently bound session (see store.state).
 """
 
 import asyncio
+import logging
+import time
 from typing import Optional
 
-from .agents import (agent_view, build_system_prompt, build_user_message, call_claude,
-                     get_api_key)
+from . import agents
+from .agents import AgentUnavailableError, Seat
 from .config import HUMAN_ORDER_TIMEOUT_SECONDS, ROLES, WEEK_PAUSE_SECONDS
 from .engine import (bullwhip, displayed_incoming, generate_demand_sequence, new_team_state,
-                     place_orders, stage_demands, start_week)
+                     place_orders, seat_view, stage_demands, start_week)
 from .results import compute_prizes, get_cumulative_teams_summary, get_teams_summary
 from .store import bound_session, current_session_id, save_state, state
 from .ws import broadcast
+
+log = logging.getLogger("beergame.game")
+
+NO_AI_DETAIL = ("AI agents are not available: no Anthropic API key is set. "
+                "Enter a key before starting an AI game.")
+GAME_CRASHED_DETAIL = ("The game stopped because of an unexpected server error. "
+                       "The weeks played so far are kept.")
 
 # Human mode: orders submitted for the open week, {session_id: {team_id: {role: order}}},
 # and the event that fires once every role of every team has submitted.
 pending_human_orders: dict[str, dict] = {}
 human_orders_ready: dict[str, asyncio.Event] = {}
+
+# The running week loop per session, and the event that ends a pause.
+running_games: dict[str, asyncio.Task] = {}
+resume_events: dict[str, asyncio.Event] = {}
 
 
 async def begin_game():
@@ -26,12 +39,14 @@ async def begin_game():
     if state["phase"] != "designing":
         return
     is_human = state["settings"].get("play_mode") == "human"
-    if not is_human and not get_api_key():
-        await broadcast({"type": "error", "message": "no_api_key",
-                         "detail": "No Anthropic API key set. The professor must enter an API key before the game can start."})
+    if not is_human and not agents.runtime().available:
+        await broadcast({"type": "error", "message": "no_api_key", "detail": NO_AI_DETAIL})
         return
     state["phase"] = "playing"
+    state["pause"] = None
+    state["game_error"] = None
     state["demand_sequence"] = generate_demand_sequence(state["settings"])
+    state["game_meta"] = _game_meta(is_human)
 
     for player in state["players"].values():
         player["games_played"] = player.get("games_played", 0) + 1
@@ -41,12 +56,67 @@ async def begin_game():
                      "play_mode": state["settings"].get("play_mode", "ai")})
 
     sid = current_session_id.get()
+    running_games[sid] = asyncio.create_task(_run_in_session(sid))
 
-    async def run_in_session():
-        with bound_session(sid):
+
+def _instructions(team: dict, role: str) -> str:
+    """The instructions the player of `role` wrote for their agent."""
+    player = state["players"][team["role_map"][role]]
+    return player.get("custom_prompts", {}).get(role, "")
+
+
+def _game_meta(is_human: bool) -> dict:
+    """Who plays this game: the agent version and the instructions per team and role."""
+    meta = {"game_num": len(state.get("game_history", [])) + 1,
+            "play_mode": "human" if is_human else "ai",
+            "agent": None, "instructions": {}}
+    if not is_human:
+        meta["agent"] = agents.runtime().game_meta()
+        meta["instructions"] = {team["id"]: {role: _instructions(team, role) for role in ROLES}
+                                for team in state["teams"]}
+    return meta
+
+
+async def _run_in_session(sid: str):
+    """Run the week loop bound to `sid`; a crash ends the game and tells the instructor."""
+    with bound_session(sid):
+        try:
             await run_game()
+        except Exception:
+            log.exception("Game loop crashed in session %s", sid)
+            state["phase"] = "finished"
+            state["game_error"] = GAME_CRASHED_DETAIL
+            save_state()
+            await broadcast({"type": "error", "message": "game_crashed",
+                             "detail": GAME_CRASHED_DETAIL})
+        finally:
+            if running_games.get(sid) is asyncio.current_task():
+                del running_games[sid]
 
-    asyncio.create_task(run_in_session())
+
+# ── Pause and resume ─────────────────────────────────────────────────────────
+
+async def pause_until_resumed(info: dict) -> None:
+    """Pause the bound session's game and wait until the instructor resumes it."""
+    sid = current_session_id.get()
+    event = resume_events.setdefault(sid, asyncio.Event())
+    if not state.get("pause"):
+        event.clear()
+        state["pause"] = {**info, "since": time.time()}
+        save_state()
+        await broadcast({"type": "game_paused", "pause": state["pause"]})
+    await event.wait()
+
+
+async def resume_game() -> bool:
+    """End the bound session's pause. False if the game was not paused."""
+    if not state.get("pause"):
+        return False
+    state["pause"] = None
+    save_state()
+    resume_events.setdefault(current_session_id.get(), asyncio.Event()).set()
+    await broadcast({"type": "game_resumed"})
+    return True
 
 
 async def run_game():
@@ -70,6 +140,7 @@ async def run_game():
             await _play_week_human(team_states, week, customer_demand, settings)
         else:
             await _play_week_ai(team_states, week, customer_demand, settings)
+            state["ai_usage"] = agents.runtime().meter.session_report(current_session_id.get())
 
         save_state()
         await broadcast({
@@ -100,12 +171,12 @@ async def _finish_game(team_states: dict):
 
 async def play_team_week(team: dict, ts: dict, week: int, customer_demand: int,
                          settings: dict, decide) -> None:
-    """One week for one team. `decide` returns ({role: order}, {role: reasoning})."""
+    """One week for one team. `decide` returns ({role: order}, {role: record notes})."""
     records = state["rounds_data"][team["id"]]
     demands = stage_demands(customer_demand, records, settings)
     incoming, shipped = start_week(ts, demands)
-    orders, reasoning = await decide(team, ts, week, demands, incoming)
-    week_records = place_orders(ts, week, demands, incoming, shipped, orders, reasoning, settings)
+    orders, notes = await decide(team, ts, week, demands, incoming)
+    week_records = place_orders(ts, week, demands, incoming, shipped, orders, notes, settings)
     for role in ROLES:
         records[role].append(week_records[role])
 
@@ -130,23 +201,37 @@ async def _play_week_ai(team_states: dict, week: int, customer_demand: int, sett
 
 async def _ai_decisions(team: dict, ts: dict, week: int, demands: dict, incoming: dict,
                         settings: dict) -> tuple[dict, dict]:
-    """Ask the four agents of one team concurrently, all on the post-shipping state."""
+    """Ask the four agents of one team concurrently, all on the post-shipping state.
+
+    A fatal API error pauses the game; after Resume only the failed seats are asked again.
+    """
+    sid = current_session_id.get()
     shown_incoming = displayed_incoming(incoming, settings)
-    calls = []
-    for role in ROLES:
-        view = agent_view(ts[role], week, demands[role], shown_incoming[role], settings)
-        player = state["players"][team["role_map"][role]]
-        custom_prompt = player.get("custom_prompts", {}).get(role, "")
-        history = state["rounds_data"][team["id"]][role]
-        calls.append(call_claude(
-            get_api_key() or "",
-            build_system_prompt(settings, custom_prompt),
-            build_user_message(role, week, view, history),
-        ))
-    replies = await asyncio.gather(*calls)
-    orders = {role: order for role, (order, _) in zip(ROLES, replies)}
-    reasoning = {role: text for role, (_, text) in zip(ROLES, replies)}
-    return orders, reasoning
+    seats = {role: Seat(view=seat_view(ts, role, week, demands, shown_incoming, settings),
+                        history=state["rounds_data"][team["id"]][role],
+                        instructions=_instructions(team, role), settings=settings)
+             for role in ROLES}
+    decisions = {}
+    pending = list(ROLES)
+    while pending:
+        results = await asyncio.gather(
+            *(agents.runtime().decide(seats[role], sid) for role in pending),
+            return_exceptions=True)
+        failed, fatal = [], None
+        for role, result in zip(pending, results):
+            if isinstance(result, AgentUnavailableError):
+                failed.append(role)
+                fatal = result
+            elif isinstance(result, BaseException):
+                raise result
+            else:
+                decisions[role] = result
+        if fatal:
+            await pause_until_resumed(fatal.pause_info())
+        pending = failed
+    orders = {role: decision.order for role, decision in decisions.items()}
+    notes = {role: decision.record_fields() for role, decision in decisions.items()}
+    return orders, notes
 
 
 # ── Human mode ───────────────────────────────────────────────────────────────
@@ -229,8 +314,10 @@ def _fill_missing_orders(sid: str, demands: dict) -> None:
 
 def _human_decisions(submitted: dict, demands: dict) -> tuple[dict, dict]:
     orders = {role: submitted.get(role, demands[role]) for role in ROLES}
-    reasoning = {role: f"[Human] Ordered {orders[role]} units" for role in ROLES}
-    return orders, reasoning
+    notes = {role: {"reasoning": f"[Human] Ordered {orders[role]} units", "controller": "human",
+                    "ai_fallback": False, "ai_error": None}
+             for role in ROLES}
+    return orders, notes
 
 
 async def submit_human_order(player_id: str, team_id: str, role: str,

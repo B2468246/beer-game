@@ -1,162 +1,281 @@
-"""AI agents: the prompt, the Claude call and parsing the order from the reply."""
+"""AI agents: one Claude call per seat and week, error handling, metering and a fake agent.
+
+How the request stays valid (anthropic==2.20.0, default model claude-haiku-4-5-20251001):
+- SDK 2.x sends API version 2026-10-21, which rejects `temperature`, `top_p` and
+  `top_k` on every model. The request sends none of them, so the model samples at
+  its default temperature (1.0). The first agent ran at temperature 0; keeping that
+  would need an API-version override, which the SDK docs advise against. Agent v2
+  is a new agent version anyway (new prompt, structured answer).
+- Claude Haiku 4.5 has no `effort` parameter and runs without extended thinking when
+  `thinking` is omitted, so neither is sent. Text is read by block type, so a model
+  that returns thinking blocks (set through BEERGAME_MODEL) still parses.
+- The answer {"reasoning": str, "order": int} comes through structured outputs
+  (`output_config.format`); the order is clamped to 0..MAX_ORDER in code.
+- The SDK retries transient errors (429 without a spend-limit code, 5xx, 529,
+  timeouts, connection errors) with backoff. What still fails is sorted by status
+  and error class, never by message text:
+  fatal (401, 402, 403, spend limit, other 4xx) -> AgentUnavailableError, which the
+  game loop turns into a pause; anything else -> a fallback order for this call only.
+"""
 
 import asyncio
+import json
+import logging
 import os
-import re
+from dataclasses import dataclass
 from typing import Optional
 
-import httpx
+import anthropic
 
-from .engine import week_cost
+from .config import MAX_ORDER, env_flag, env_int
+from .prompts import ANSWER_SCHEMA, PROMPT_VERSION, system_prompt, week_message
+from .usage import Limits, Prices, UsageMeter
 
-# One key shared by all sessions, held in memory only and never persisted.
-_api_key: Optional[str] = os.environ.get("ANTHROPIC_API_KEY") or None
+log = logging.getLogger("beergame.agents")
 
-semaphore = asyncio.Semaphore(20)
+AGENT_VERSION = "v2"
+FAKE_AGENT_VERSION = "fake-v1"
+DEFAULT_MODEL = "claude-haiku-4-5-20251001"
+DEFAULT_MAX_OUTPUT_TOKENS = 700
+MAX_RETRIES = 3
+REQUEST_TIMEOUT_SECONDS = 60.0
+MAX_CONCURRENT_CALLS = 20
 
-SYSTEM_PROMPT_TEMPLATE = """You are one stage in a four-stage supply chain (Beer Distribution Game, {rounds} rounds):
-Manufacturer -> Distributor -> Wholesaler -> Retailer -> End Customer.
-Only the Retailer sees actual customer demand. All other stages see only the order from their immediate downstream stage.
+SPEND_LIMIT_ERRORS = (anthropic.EnforcedSpendLimitReachedError,
+                      anthropic.ContractSpendLimitReachedError)
 
-Gameplay per week:
-1. You receive goods from your supplier (shipped by your supplier {lead_time} rounds ago). Note: your supplier can only ship what it has in stock — you may receive LESS than you ordered if your supplier was short.
-2. Your customer places demand. You deliver from inventory. Unfilled demand = backlog (carried to next round).
-3. You place your order with your supplier. Your supplier will try to fulfill it next round from their own inventory.
+# What the instructor reads when the game pauses. {model} and {status} are filled in.
+FATAL_DETAILS = {
+    "no_key": "No Anthropic API key is set, so the AI agents cannot decide.",
+    "authentication": "The Anthropic API key was rejected (401). Check the key, then press Resume.",
+    "billing": ("The Anthropic account behind the API key has a billing problem (402). "
+                "Fix billing or add credit, then press Resume."),
+    "permission": "The API key is not allowed to use the model {model} (403).",
+    "spend_limit": ("The spending limit of the Anthropic API key has been reached. Raise the "
+                    "limit or wait until it resets, then press Resume."),
+    "invalid_request": ("The Anthropic API rejected the AI request as invalid ({status}). This is "
+                        "usually a configuration problem, for example an unknown model name "
+                        "in BEERGAME_MODEL (now {model})."),
+}
 
-Key concepts:
-- Lead time: {lead_time} weeks (time for shipped goods to reach you)
-- Pipeline: goods already shipped by your supplier, currently in transit. These WILL arrive.
-- Outstanding: you ordered these but your supplier hasn't shipped them yet (supplier was short on stock). They will be shipped as soon as your supplier has inventory — do NOT re-order these.
-- Backlog: demand from your customer that you couldn't fulfill yet. You must fill this from future inventory.
-
-{objective}
-
-Parameters:
-- Holding cost: {holding_cost:.2f} EUR per unit in inventory per round
-- Backlog cost: {backlog_cost:.2f} EUR per unit per round (twice as expensive as holding)
-- Effective inventory position = Inventory + Pipeline + Outstanding - Backlog
-
-IMPORTANT OUTPUT FORMAT:
-- The VERY FIRST line of your reply MUST be exactly: ORDER: <integer>
-- After that line, explain your reasoning in as much detail as you want.
-- Never omit the ORDER line — it is parsed automatically."""
-
-DEFAULT_OBJECTIVE = "Objective: Minimize your cumulative costs by balancing inventory holding costs and backlog penalty costs. Use the student's custom instructions below to guide your ordering strategy."
-
-
-def get_api_key() -> Optional[str]:
-    return _api_key
-
-
-def set_api_key(key: str) -> None:
-    global _api_key
-    _api_key = key
-
-
-def build_system_prompt(settings: dict, custom_prompt: str) -> str:
-    if custom_prompt:
-        objective = f"Objective (custom instructions from student): {custom_prompt}"
-    else:
-        objective = DEFAULT_OBJECTIVE
-    return SYSTEM_PROMPT_TEMPLATE.format(
-        rounds=settings["rounds"],
-        lead_time=settings["lead_time"],
-        holding_cost=settings["holding_cost"],
-        backlog_cost=settings["backlog_cost"],
-        objective=objective,
-    )
+# Shown in the week's record when one call falls back to the incoming order.
+FALLBACK_REASONS = {
+    "rate_limit": "the API rate limit was still exceeded after retries",
+    "overloaded": "the API was overloaded",
+    "server_error": "the API had a server error",
+    "timeout": "the request timed out",
+    "connection": "the API could not be reached",
+    "unexpected_response": "the API sent an unexpected response",
+    "refusal": "the model declined to answer",
+    "max_tokens": "the answer was cut off",
+    "invalid_output": "the answer could not be read",
+}
 
 
-def agent_view(rs: dict, week: int, demand: int, incoming: int, settings: dict) -> dict:
-    """What an agent is told about its stage after this week's shipping."""
-    return {
-        "round": week,
-        "demand": demand,
-        "inventory": rs["inventory"],
-        "backlog": rs["backlog"],
-        "pipeline": sum(rs["pipeline"]),
-        "outstanding": rs["outstanding"],
-        "incoming_shipment": incoming,
-        # Includes this week's holding and backlog cost, which is booked right after.
-        "cumulative_cost": rs["cumulative_cost"] + week_cost(rs, settings),
-    }
+@dataclass
+class Seat:
+    """What one AI seat is asked to decide in one week."""
+    view: dict             # engine.seat_view
+    history: list[dict]    # the seat's earlier weekly records, oldest first
+    instructions: str      # the student's or instructor's instructions, may be empty
+    settings: dict
 
 
-def build_user_message(role: str, round_num: int, rd: dict, history: list[dict]) -> str:
-    lines = [
-        f"Round {round_num} | Role: {role}",
-        f"Inventory: {rd['inventory']} units",
-        f"Pipeline (in transit): {rd['pipeline']} units",
-        f"Outstanding (ordered, not shipped): {rd['outstanding']} units",
-        f"Backlog: {rd['backlog']} units",
-        f"Already available: {rd['inventory'] + rd['pipeline'] + rd['outstanding'] - rd['backlog']} units",
-        f"Demand (this round): {rd['demand']} units",
-        f"Incoming shipment (this round): {rd['incoming_shipment']} units",
-        f"Cost so far: {rd['cumulative_cost']:.2f} EUR",
-        "",
-    ]
-    if history:
-        lines.append(f"Last {min(5, len(history))} rounds (oldest first):")
-        for h in history[-5:]:
-            lines.append(
-                f"  Round {h['round']}: Demand={h['demand']}, Ordered={h['order']}, "
-                f"Stock={h['inventory']}, Backlog={h['backlog']}, Pipeline={h['pipeline']}"
-            )
-        lines.append("")
-    lines.append("How many units do you order? Write ORDER: <number>")
-    return "\n".join(lines)
+@dataclass
+class AgentDecision:
+    order: int
+    reasoning: str
+    ai_fallback: bool = False
+    ai_error: Optional[str] = None
+
+    def record_fields(self) -> dict:
+        """Fields stored with the week's record next to the mechanics."""
+        return {"reasoning": self.reasoning, "controller": "ai",
+                "ai_fallback": self.ai_fallback, "ai_error": self.ai_error}
 
 
-async def call_claude(api_key: str, system_prompt: str, user_message: str) -> tuple[int, str]:
-    """Call Claude and return (order_quantity, full_reasoning)."""
-    async with semaphore:
-        headers = {
-            "x-api-key": api_key,
-            "anthropic-version": "2023-06-01",
-            "content-type": "application/json",
-        }
-        body = {
-            "model": "claude-haiku-4-5-20251001",
-            "max_tokens": 2048,
-            "temperature": 0.0,
-            "system": system_prompt,
-            "messages": [{"role": "user", "content": user_message}],
-        }
-        async with httpx.AsyncClient(timeout=60) as client:
-            try:
-                resp = await client.post(
-                    "https://api.anthropic.com/v1/messages",
-                    headers=headers,
-                    json=body,
-                )
-                resp.raise_for_status()
-                data = resp.json()
-                text = data["content"][0]["text"]
-                return parse_order(text), text
-            except Exception as e:
-                return 4, f"[AI Error: {e}] Defaulting to order 4."
+class AgentUnavailableError(Exception):
+    """No AI call can succeed until the instructor fixes the cause (key, billing, limit)."""
+
+    def __init__(self, kind: str, detail: str, request_id: Optional[str] = None):
+        super().__init__(detail)
+        self.kind = kind
+        self.detail = detail
+        self.request_id = request_id
+
+    def pause_info(self) -> dict:
+        return {"reason": "ai_unavailable", "kind": self.kind, "detail": self.detail,
+                "request_id": self.request_id}
 
 
-def parse_order(text: str) -> int:
-    """Extract the order quantity from the model's reply.
+def clamp_order(value: float) -> int:
+    return max(0, min(MAX_ORDER, round(value)))
 
-    Priority:
-      1. `ORDER: <n>` (case-insensitive, anywhere in the text)
-      2. `order <n>` / `order of <n>` / `ordering <n>` near the start
-      3. Any standalone integer on the first line
-      4. Default: 4 (safe baseline demand)
+
+def fallback_decision(seat: Seat, kind: str) -> AgentDecision:
+    """The order when one call fails: the order this seat received this week."""
+    order = seat.view["incoming_order"]
+    return AgentDecision(
+        order=order,
+        reasoning=(f"No AI decision this week ({FALLBACK_REASONS[kind]}). "
+                   f"Fallback: ordered the incoming order of {order} units."),
+        ai_fallback=True, ai_error=kind)
+
+
+def fake_decision(seat: Seat) -> AgentDecision:
+    """BEERGAME_FAKE_AI: a deterministic stand-in that orders what it received."""
+    order = seat.view["incoming_order"]
+    return AgentDecision(order=order, reasoning=(
+        f"Fake agent (BEERGAME_FAKE_AI, no AI call): ordered the incoming order of {order} units."))
+
+
+def decision_from_response(response: anthropic.types.Message, seat: Seat) -> AgentDecision:
+    if response.stop_reason in ("refusal", "max_tokens"):
+        return fallback_decision(seat, response.stop_reason)
+    text = "".join(block.text for block in response.content if block.type == "text")
+    try:
+        answer = json.loads(text)
+        order, reasoning = answer["order"], answer["reasoning"]
+    except (ValueError, KeyError, TypeError):
+        return fallback_decision(seat, "invalid_output")
+    if isinstance(order, bool) or not isinstance(order, (int, float)) or not isinstance(reasoning, str):
+        return fallback_decision(seat, "invalid_output")
+    return AgentDecision(order=clamp_order(order), reasoning=reasoning.strip())
+
+
+def failure_kind(error: anthropic.APIError) -> tuple[str, bool]:
+    """(kind, fatal) for an error the SDK gave up on."""
+    if isinstance(error, SPEND_LIMIT_ERRORS):
+        return "spend_limit", True
+    if isinstance(error, anthropic.APITimeoutError):
+        return "timeout", False
+    if isinstance(error, anthropic.APIConnectionError):
+        return "connection", False
+    if not isinstance(error, anthropic.APIStatusError):
+        return "unexpected_response", False
+    status = error.status_code
+    if status == 401:
+        return "authentication", True
+    if status == 402 or error.type == "billing_error":
+        return "billing", True
+    if status == 403:
+        return "permission", True
+    if status == 429:
+        return "rate_limit", False
+    if status == 529:
+        return "overloaded", False
+    if status >= 500 or status in (408, 409):
+        return "server_error", False
+    return "invalid_request", True
+
+
+class AgentRuntime:
+    """The Claude client, the call semaphore and the usage meter of one server process.
+
+    Created in the app lifespan, so the semaphore belongs to the running event loop.
     """
-    if not text:
-        return 4
-    m = re.search(r"ORDER\s*[:=]\s*(\d+)", text, re.IGNORECASE)
-    if m:
-        return int(m.group(1))
-    head = text[:400]
-    m = re.search(r"order(?:ing)?(?:\s+of)?\s+(\d+)", head, re.IGNORECASE)
-    if m:
-        return int(m.group(1))
-    first_line = text.strip().splitlines()[0] if text.strip() else ""
-    m = re.search(r"\b(\d+)\b", first_line)
-    if m:
-        return int(m.group(1))
-    return 4
+
+    def __init__(self, *, api_key: Optional[str], model: str, max_output_tokens: int,
+                 fake: bool, meter: UsageMeter):
+        self.model = model
+        self.max_output_tokens = max_output_tokens
+        self.fake = fake
+        self.meter = meter
+        self.semaphore = asyncio.Semaphore(MAX_CONCURRENT_CALLS)
+        self._client: Optional[anthropic.AsyncAnthropic] = None
+        if api_key:
+            self.set_api_key(api_key)
+
+    @classmethod
+    def from_env(cls) -> "AgentRuntime":
+        max_output_tokens = env_int("BEERGAME_MAX_OUTPUT_TOKENS", DEFAULT_MAX_OUTPUT_TOKENS)
+        return cls(api_key=os.environ.get("ANTHROPIC_API_KEY") or None,
+                   model=os.environ.get("BEERGAME_MODEL") or DEFAULT_MODEL,
+                   max_output_tokens=max_output_tokens,
+                   fake=env_flag("BEERGAME_FAKE_AI"),
+                   meter=UsageMeter(prices=Prices.from_env(), limits=Limits.from_env(),
+                                    max_output_tokens=max_output_tokens))
+
+    @property
+    def available(self) -> bool:
+        """True when AI seats can play: fake mode, or a client with a key."""
+        return self.fake or self._client is not None
+
+    def set_api_key(self, api_key: str) -> None:
+        # The key is passed explicitly, so the SDK reads no credentials from the environment.
+        if self._client is None:
+            self._client = anthropic.AsyncAnthropic(
+                api_key=api_key, max_retries=MAX_RETRIES, timeout=REQUEST_TIMEOUT_SECONDS)
+        else:
+            self._client = self._client.with_options(api_key=api_key)
+
+    def game_meta(self) -> dict:
+        """Which agent plays a game, stored with the game."""
+        return {"model": "fake" if self.fake else self.model,
+                "agent_version": FAKE_AGENT_VERSION if self.fake else AGENT_VERSION,
+                "prompt_version": PROMPT_VERSION,
+                "max_output_tokens": self.max_output_tokens}
+
+    async def decide(self, seat: Seat, session_id: str) -> AgentDecision:
+        """One seat's order for one week. Raises AgentUnavailableError on fatal errors."""
+        if self.fake:
+            self.meter.record(session_id)
+            return fake_decision(seat)
+        if self._client is None:
+            raise AgentUnavailableError("no_key", FATAL_DETAILS["no_key"])
+        role = seat.view["role"]
+        async with self.semaphore:
+            try:
+                response = await self._client.messages.create(
+                    model=self.model,
+                    max_tokens=self.max_output_tokens,
+                    system=system_prompt(role, seat.settings, seat.instructions),
+                    messages=[{"role": "user", "content": week_message(seat.view, seat.history)}],
+                    output_config={"format": {"type": "json_schema", "schema": ANSWER_SCHEMA}},
+                )
+            except anthropic.APIError as error:
+                self.meter.record(session_id)
+                return self._failed(error, seat)
+        self.meter.record(session_id, response.usage.input_tokens, response.usage.output_tokens)
+        decision = decision_from_response(response, seat)
+        if decision.ai_fallback:
+            log.warning("AI answer unusable (%s) for %s, request %s",
+                        decision.ai_error, role, response._request_id)
+        return decision
+
+    def _failed(self, error: anthropic.APIError, seat: Seat) -> AgentDecision:
+        kind, fatal = failure_kind(error)
+        status = getattr(error, "status_code", None)
+        request_id = getattr(error, "request_id", None)
+        log.warning("AI call failed for %s: %s (status %s, request %s)",
+                    seat.view["role"], kind, status, request_id)
+        if fatal:
+            detail = FATAL_DETAILS[kind].format(model=self.model, status=status)
+            raise AgentUnavailableError(kind, detail, request_id) from error
+        return fallback_decision(seat, kind)
+
+    async def aclose(self) -> None:
+        if self._client is not None:
+            await self._client.close()
+
+
+_runtime: Optional[AgentRuntime] = None
+
+
+def start_runtime() -> AgentRuntime:
+    global _runtime
+    _runtime = AgentRuntime.from_env()
+    return _runtime
+
+
+async def stop_runtime() -> None:
+    global _runtime
+    if _runtime is not None:
+        await _runtime.aclose()
+        _runtime = None
+
+
+def runtime() -> AgentRuntime:
+    if _runtime is None:
+        raise RuntimeError("The AI runtime is started in the app lifespan")
+    return _runtime

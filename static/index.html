@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Beer Game</title>
-<link rel="stylesheet" href="/static/css/style.css?v=30">
+<link rel="stylesheet" href="/static/css/style.css?v=31">
 </head>
 <body>
 
@@ -826,6 +826,11 @@
 
 <!-- Playing Screen (professor) — leaderboard -->
 <div class="screen" id="screen-prof-playing">
+    <div class="card pause-banner" id="pauseBanner" role="alert" style="display:none">
+        <h2>Game paused</h2>
+        <p id="pauseDetail"></p>
+        <button class="btn btn-primary" onclick="resumeGame()">Resume</button>
+    </div>
     <div class="card">
         <div class="flex justify-between items-center mb-12">
             <h2>Leaderboard</h2>
@@ -1559,6 +1564,10 @@
         <canvas id="chartCost" class="chart-canvas" style="height:160px"></canvas>
     </div>
 
+    <div class="card mt-16 pause-banner" id="studentPauseNote" role="status" style="display:none">
+        <p>The game is paused. Please wait for your instructor.</p>
+    </div>
+
     <!-- Computing-round placeholder (visible while AI processes a round) -->
     <div class="card mt-16" id="roundProcessingNote" style="display:none;text-align:center">
         <div class="boot-spinner" style="margin: 0 auto 10px"></div>
@@ -1630,15 +1639,15 @@
 </div>
 
 
-<script src="/static/js/core.js?v=30"></script>
-<script src="/static/js/ws.js?v=30"></script>
-<script src="/static/js/sessions.js?v=30"></script>
-<script src="/static/js/lobby.js?v=30"></script>
-<script src="/static/js/results.js?v=30"></script>
-<script src="/static/js/team-summary.js?v=30"></script>
-<script src="/static/js/student.js?v=30"></script>
-<script src="/static/js/board.js?v=30"></script>
-<script src="/static/js/charts.js?v=30"></script>
-<script src="/static/js/main.js?v=30"></script>
+<script src="/static/js/core.js?v=31"></script>
+<script src="/static/js/ws.js?v=31"></script>
+<script src="/static/js/sessions.js?v=31"></script>
+<script src="/static/js/lobby.js?v=31"></script>
+<script src="/static/js/results.js?v=31"></script>
+<script src="/static/js/team-summary.js?v=31"></script>
+<script src="/static/js/student.js?v=31"></script>
+<script src="/static/js/board.js?v=31"></script>
+<script src="/static/js/charts.js?v=31"></script>
+<script src="/static/js/main.js?v=31"></script>
 </body>
 </html>
