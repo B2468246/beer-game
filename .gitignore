@@ -1,14 +1,16 @@
+# Python
 __pycache__/
-*.pyc
-*.pyo
+*.py[co]
 *.egg-info/
-.DS_Store
+.venv/
+.pytest_cache/
+
+# Local game data and secrets
+sessions/
 .env
-classroom.db
-game_state.json
+
+# Editors and operating system
+.DS_Store
 .vscode/
 .idea/
-static/.Rhistory
-
-# macOS-spezifische Shortcut-Dateien (nur lokal auf dem Desktop nützlich)
 *.webloc
