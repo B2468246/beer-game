@@ -2,7 +2,7 @@
 # Run exactly one instance: every session lives in this one server process.
 services:
   - type: web
-    name: beer-game
+    name: beer-game-demo
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt
