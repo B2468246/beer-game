@@ -119,6 +119,10 @@ Choices:
   agent that orders whatever it was ordered this week. No key, no network, no cost.
 - **Your own key:** `cp .env.example .env`, uncomment `ANTHROPIC_API_KEY=` in `.env`,
   add your key and run the script. The calls are billed to that key.
+- **Check a key before class:** with `ANTHROPIC_API_KEY` exported in your shell,
+  `.venv/bin/python scripts/real_key_smoke.py` sends one real AI decision through the
+  app's own code (exactly one request, well under a cent with the default model) and
+  prints the order, the reasoning and the token usage.
 - **Another port:** `PORT=8001 scripts/run-local.sh`.
 
 When you run a class from your computer, also set `BEERGAME_ACCESS_CODE` in `.env`.

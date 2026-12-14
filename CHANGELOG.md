@@ -31,6 +31,8 @@ An English rebuild of the prototype so that instructors elsewhere can try it.
   version.
 - `README.md`, `docs/ARCHITECTURE.md`, `.env.example`, `scripts/run-local.sh`, a
   `/healthz` route, an MIT `LICENSE` and automated tests.
+- `scripts/real_key_smoke.py`: one real AI decision through the app's own code, to
+  check a key (at most one request).
 
 ### Changed
 
