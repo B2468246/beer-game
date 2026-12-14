@@ -1,0 +1,41 @@
+"""CSV export of the current game for the instructor."""
+
+import csv
+import io
+
+from .config import ROLES
+from .store import state
+
+CSV_HEADER = ["Team", "Role", "Player", "Round", "Demand", "Order",
+              "Inventory", "Backlog", "Pipeline", "Outstanding",
+              "Incoming Shipment", "Shipped",
+              "Round Cost", "Cumulative Cost"]
+
+
+def results_csv() -> str:
+    """One row per team, role and week of the current game."""
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(CSV_HEADER)
+    for team in state.get("teams", []):
+        role_map = team.get("role_map", {})
+        rd = state.get("rounds_data", {}).get(team["id"], {})
+        for role in ROLES:
+            pid = role_map.get(role, "")
+            player_name = state["players"].get(pid, {}).get("name", pid) if pid else ""
+            for entry in rd.get(role, []):
+                writer.writerow([
+                    team["name"], role, player_name,
+                    entry.get("round", ""),
+                    entry.get("demand", ""),
+                    entry.get("order", ""),
+                    entry.get("inventory", ""),
+                    entry.get("backlog", ""),
+                    entry.get("pipeline", ""),
+                    entry.get("outstanding", ""),
+                    entry.get("incoming_shipment", ""),
+                    entry.get("shipped", ""),
+                    f"{entry.get('cost', 0):.2f}",
+                    f"{entry.get('cumulative_cost', 0):.2f}",
+                ])
+    return output.getvalue()
