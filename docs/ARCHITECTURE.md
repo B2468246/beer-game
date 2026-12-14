@@ -266,9 +266,11 @@ AI roles and the short team, and a player with more than one role is told why.
   only its SHA-256 hash. Every route that reads or changes the session as instructor
   needs it in `X-Owner-Token`. `GET /api/sessions` lists only the sessions whose tokens
   the browser sends in `X-Owner-Tokens` (comma separated). The browser keeps the tokens
-  in `localStorage`, so a session is visible in the browser that created it. After each
-  list it forgets the tokens it sent whose sessions the server no longer has; tokens it
-  did not send are kept.
+  in `localStorage`, so a session is visible in the browser that created it. The list
+  also says how many of the tokens sent the server read (`max_owner_tokens`, which a
+  restart with a lower session cap can lower while a tab is open). After each list the
+  browser forgets the tokens among those read whose sessions the server no longer has;
+  tokens it did not send or the server did not read are kept.
 - **Player secret.** Joining returns a player secret (hash stored). Every student action
   sends it in `X-Player-Secret`; the player id comes from the secret, never from the
   request body. Joining again under the same name works only with that secret.
@@ -295,7 +297,7 @@ plus the session's owner token.
 | `GET /healthz` | anyone | `{"ok": true}` for the hosting platform's health check. |
 | `GET /api/config` | anyone | Whether an access code is needed, whether AI is available (and why not), the limits for the forms and how many owner tokens the server reads. |
 | `POST /api/login` | access code | Checks the code. |
-| `GET /api/sessions`, `POST /api/sessions` | access code | The sessions this browser owns; create a session (returns its owner token once). |
+| `GET /api/sessions`, `POST /api/sessions` | access code | The sessions this browser owns and how many of its tokens were read; create a session (returns its owner token once). |
 | `DELETE /api/sessions/{id}` | owner | Deletes a session, not while a game runs. |
 | `POST /api/api-key` | owner, only with `BEERGAME_ALLOW_UI_KEY=1` | The session's own key, in memory. |
 | `POST /api/settings` | owner | Changes settings, in the lobby only. |

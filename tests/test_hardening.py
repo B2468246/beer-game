@@ -186,6 +186,10 @@ def test_the_server_reads_as_many_owner_tokens_as_it_tells_the_page(start_app):
     assert listed(*["made-up"] * (most - 1), token) == [sid]
     assert listed(*["made-up"] * most, token) == []
     assert listed(token, token) == [sid]
+    # The list says how many it read, so a page loaded under another limit forgets no
+    # token the server did not see.
+    response = client.get("/api/sessions", headers={"X-Owner-Tokens": token})
+    assert response.json()["max_owner_tokens"] == most
 
 
 def test_the_page_sends_its_newest_owner_tokens_and_forgets_only_those_it_sent():
@@ -195,7 +199,8 @@ def test_the_page_sends_its_newest_owner_tokens_and_forgets_only_those_it_sent()
                              JSON.stringify({s1: 'tok1', s2: 'tok2', s3: 'tok3'}));
         APP.config = {access_code_required: false, ui_key_allowed: false,
                       ai: {available: true}, limits: {max_owner_tokens: 2}};
-        await refreshSessionsList().catch(() => {});   // the server lists none of them
+        reply = {sessions: [], max_owner_tokens: 2};    // the server lists none of them
+        await refreshSessionsList().catch(() => {});
         await fetch('kept', {method: 'GET', headers: {
             kept: localStorage.getItem('beer_owner_tokens')}});
     """)
@@ -206,9 +211,31 @@ def test_the_page_sends_its_newest_owner_tokens_and_forgets_only_those_it_sent()
     assert json.loads(kept["headers"]["kept"]) == {"s1": "tok1"}
 
 
+def test_the_page_keeps_the_tokens_the_server_did_not_read():
+    """The server's limit can drop while a tab is open (a restart with a lower session
+    cap): the list forgets only tokens within what the server says it read."""
+    sent = run_instructor_js("""
+        localStorage.setItem('beer_owner_tokens', JSON.stringify(
+            {s1: 'tok1', s2: 'tok2', s3: 'tok3', s4: 'tok4'}));
+        APP.config = {access_code_required: false, ui_key_allowed: false,
+                      ai: {available: true}, limits: {max_owner_tokens: 6}};
+        // The server now reads 3 tokens: s4 and s2 exist, s3 is gone, s1 was not read.
+        reply = {sessions: [{session_id: 's4'}, {session_id: 's2'}], max_owner_tokens: 3};
+        await refreshSessionsList().catch(() => {});
+        await fetch('kept', {method: 'GET', headers: {
+            kept: localStorage.getItem('beer_owner_tokens')}});
+    """)
+
+    listing = next(r for r in sent if r["url"] == "/api/sessions")
+    assert listing["headers"]["X-Owner-Tokens"] == "tok4,tok3,tok2,tok1"
+    kept = next(r for r in sent if r["url"] == "kept")
+    assert json.loads(kept["headers"]["kept"]) == {"s1": "tok1", "s2": "tok2", "s4": "tok4"}
+
+
 def run_instructor_js(body: str) -> list[dict]:
     """Run the instructor's scripts in node with a stand-in page; returns the requests
-    sent with fetch as {url, method, headers}."""
+    sent with fetch as {url, method, headers}. Every request gets the global `reply`
+    as its JSON answer if the body sets one."""
     if not shutil.which("node"):
         pytest.skip("node is not installed")
     files = [str(STATIC_JS / name) for name in ("core.js", "ws.js", "sessions.js", "main.js")]
@@ -235,8 +262,9 @@ const ctx = {
     location: { search: '', origin: 'http://localhost' }, alert: () => {}, prompt: () => null,
     fetch: async (url, opts) => {
         sent.push({ url, method: opts.method, headers: opts.headers });
-        return { ok: true, status: 200,
-                 json: async () => ({ session_id: 'new', owner_token: 'tok3', sessions: [] }) };
+        // A body can set the global `reply` to answer with something else.
+        const body = ctx.reply || { session_id: 'new', owner_token: 'tok3', sessions: [] };
+        return { ok: true, status: 200, json: async () => body };
     },
 };
 ctx.window = ctx;

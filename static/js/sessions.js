@@ -37,10 +37,13 @@ async function refreshSessionsList() {
     const empty = document.getElementById('noSessionsMsg');
     const items = r.sessions || [];
     if (!r.error) {
-        // Forget the tokens sent for sessions the server no longer has (deleted, or a
-        // restart). Tokens not sent are kept: the server did not see them.
+        // Forget the tokens the server read whose sessions it no longer has (deleted, or
+        // a restart). It reads its first max_owner_tokens, which can be fewer than this
+        // page sent (a restart with a lower session cap): tokens it did not read are kept.
         const known = new Set(items.map(s => s.session_id));
-        sent.map(([sid]) => sid).filter(sid => !known.has(sid)).forEach(forgetOwnerToken);
+        const read = Number.isInteger(r.max_owner_tokens) ? r.max_owner_tokens : 0;
+        sent.slice(0, read).map(([sid]) => sid).filter(sid => !known.has(sid))
+            .forEach(forgetOwnerToken);
     }
     if (!items.length) {
         list.innerHTML = '';

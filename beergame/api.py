@@ -246,11 +246,13 @@ def _session_summary(snap: dict) -> dict:
 
 @app.get("/api/sessions")
 async def list_sessions(request: Request):
-    """The sessions whose owner tokens this browser holds (X-Owner-Tokens, comma-separated)."""
+    """The sessions whose owner tokens this browser holds (X-Owner-Tokens, comma-separated),
+    and how many of the tokens sent were read (max_owner_tokens): the browser may forget
+    only tokens among those whose sessions are not listed."""
     owned = instructor_access(request)
     items = [_session_summary(s) for s, _ in owned]
     items.sort(key=lambda s: s.get("updated_at") or 0, reverse=True)
-    return {"sessions": items}
+    return {"sessions": items, "max_owner_tokens": limits.limits().max_owner_tokens}
 
 
 def _check_ui_key(key: object) -> str:
