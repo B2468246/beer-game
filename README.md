@@ -62,6 +62,9 @@ the lobby says so.
 Advance now, Pause, Resume and End game. A week waits at most 5 minutes for missing
 orders. When it closes without someone's order (on Advance now or on the timeout),
 that player's last order is repeated and marked as automatic in the data and the CSV.
+All teams play the same week at the same time: the next week opens when every team's
+orders are in, so the slowest team sets the pace, and Advance now closes the week for
+every team.
 
 **After a game**: Play again (same teams), New game (new teams), Week-by-week details
 and Export CSV.
@@ -78,7 +81,7 @@ If you were given the address of a demo and an access code:
 4. Choose a play mode and the settings.
 5. Copy the join link and give it to your students. To try it alone, open the link in
    a new tab and join as a student: alone you play all four roles (in Humans + AI
-   agents, the ticked roles). A browser holds one student per session, so for more
+   agents, the first ticked role; AI agents play the other three). A browser holds one student per session, so for more
    students use other browsers or devices; phones work.
 6. Click **Start game**. In the AI agents mode the students now write their
    instructions; click **Begin game** when they are ready.
@@ -93,12 +96,13 @@ You need Python 3.11 or newer (3.12 recommended) on macOS or Linux. The `python3
 that comes with macOS is too old; install Python from python.org or with Homebrew.
 
 ```bash
-git clone https://github.com/B2468246/beer-game.git
+git clone -b english-prototype https://github.com/B2468246/beer-game.git
 cd beer-game
 scripts/run-local.sh
 ```
 
-The script creates `.venv`, installs `requirements.txt`, loads `.env` if it exists,
+The script creates `.venv`, installs `requirements.txt`, loads `.env` if it exists
+(a variable you set in front of the command, such as `PORT=8001`, wins over `.env`),
 sets `BEERGAME_LOCAL=1` and starts the server, which prints two addresses:
 
 - **On this computer:** `http://localhost:8000`.

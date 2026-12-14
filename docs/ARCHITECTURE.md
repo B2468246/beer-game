@@ -457,7 +457,8 @@ whose owner tokens are lost (another device, cleared storage) would fill
   `.env.example` lists all of them. An empty value counts as not set.
 - **Local:** `scripts/run-local.sh` (bash, macOS and Linux) finds Python 3.11 or newer
   (`asyncio.TaskGroup` needs 3.11; 3.12 is what the pins are tested with), creates
-  `.venv` if needed, installs `requirements.txt`, sources `.env` if present, exports
+  `.venv` if needed, installs `requirements.txt`, sources `.env` if present (variables
+  already set keep their values: `load_env_file` saves and restores them), exports
   `BEERGAME_LOCAL=1` and runs `server.py`. It says which AI the run uses (fake, Claude
   with the given key, or none) and warns when no access code is set.
 - **Render:** `render.yaml` declares one free web service: Python 3.12, `pip install -r

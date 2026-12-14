@@ -6,7 +6,8 @@
 #   PORT=8001 scripts/run-local.sh            another port (default 8000)
 #
 # Creates .venv with Python 3.11 or newer if it is missing, installs requirements.txt,
-# loads .env if it exists, sets BEERGAME_LOCAL=1 and starts the server. Stop it with Ctrl+C.
+# loads .env if it exists (a variable set on the command line keeps its value), sets
+# BEERGAME_LOCAL=1 and starts the server. Stop it with Ctrl+C.
 
 set -euo pipefail
 
@@ -17,12 +18,25 @@ recent_python() {
     "$1" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null
 }
 
-if [ -f .env ]; then
-    echo "Loading settings from .env"
+# Loads .env. A variable that is already set, for example by PORT=8001 in front of the
+# command, keeps its value: it is saved before and set again after .env.
+load_env_file() {
+    local keep="" name
+    for name in $(sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\)=.*/\2/p' .env); do
+        if printenv "$name" >/dev/null; then
+            keep="$keep$(printf 'export %s=%q;' "$name" "$(printenv "$name")")"
+        fi
+    done
     set -a
     # shellcheck disable=SC1091
     . ./.env
     set +a
+    eval "$keep"
+}
+
+if [ -f .env ]; then
+    echo "Loading settings from .env (settings on the command line win)"
+    load_env_file
 fi
 
 if [ ! -x .venv/bin/python ]; then

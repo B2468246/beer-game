@@ -68,6 +68,9 @@ An English rebuild of the prototype so that instructors elsewhere can try it.
   game stay counted, error answers are not counted, a call past the limits is not sent,
   and removing all players does not reset the session's number of games. Games on an
   instructor's own key no longer use up the server's limits.
+- `scripts/run-local.sh`: a variable set on the command line wins over `.env`. The
+  README clones the `english-prototype` branch, says that a lone tester in Humans + AI
+  agents plays the first ticked role, and that all teams play each week together.
 - A refused Play again leaves the finished game on screen; a begin refused after Start
   or Play again goes back to the lobby; the design screen has Back to lobby and Export
   CSV. A game ended before its first week counts nowhere (no archive, prizes,
