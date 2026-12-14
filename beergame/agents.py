@@ -90,7 +90,7 @@ class AgentDecision:
 
     def record_fields(self) -> dict:
         """Fields stored with the week's record next to the mechanics."""
-        return {"reasoning": self.reasoning, "controller": "ai",
+        return {"reasoning": self.reasoning, "controller": "ai", "auto_order": False,
                 "ai_fallback": self.ai_fallback, "ai_error": self.ai_error}
 
 

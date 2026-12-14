@@ -7,13 +7,25 @@ async function showSessionsScreen() {
     await refreshSessionsList();
 }
 
-// Leave the currently-opened session and return to the sessions list.
-// The session itself stays on the server — this is only a UI navigation.
+// Leave the open session and return to the sessions list. The session itself stays
+// on the server; this is only navigation.
 async function backToSessions() {
-    try { if (APP.ws) { APP.ws.close(); } } catch (e) {}
-    APP.ws = null;
+    disconnectWS();
+    stopLiveCountdown();
     APP.sessionId = null;
+    rememberOpenSession(null);
     await showSessionsScreen();
+}
+
+// The open session is remembered for this tab, so a reload opens it again.
+function rememberOpenSession(sid) {
+    try {
+        if (sid) sessionStorage.setItem('beer_open_session', sid);
+        else sessionStorage.removeItem('beer_open_session');
+    } catch (e) {}
+}
+function rememberedOpenSession() {
+    try { return sessionStorage.getItem('beer_open_session'); } catch (e) { return null; }
 }
 
 // The server lists only the sessions whose owner tokens this browser holds.
@@ -82,27 +94,55 @@ async function confirmCreateSession() {
 
 async function openSession(sid) {
     APP.sessionId = sid;
+    const s = await loadSessionState();
+    if (!s) return;
+    rememberOpenSession(sid);
+    renderSession(s);
+    connectWS();
+}
+
+// The open session's state, or null after handling an error (sign-in, gone, other).
+async function loadSessionState() {
     let s = await fetchState();
-    if (s.status === 401 || s.status === 429) { signOut(s.error); return; }
-    if (s.status === 403 || s.status === 404) { handleSessionGone(); return; }
-    if (s.error) { alert(s.error); return; }
+    if (s.status === 401 || s.status === 429) { signOut(s.error); return null; }
+    if (s.status === 403 || s.status === 404) { handleSessionGone(); return null; }
+    if (s.error) { alert(s.error); return null; }
     // Self-hosting: a key entered at sign-in also serves sessions created before it.
     if (!s.ai.available && APP.uiKey) {
         const r = await api('/api/api-key', { api_key: APP.uiKey });
         if (r.error) alert(r.error);
         else s = await fetchState();
     }
+    return s;
+}
+
+// After a reconnect or a phase change: show the session as the server has it now.
+async function resyncInstructor() {
+    if (!APP.sessionId) return;
+    const s = await loadSessionState();
+    if (!s) return;
+    const onOverview = document.getElementById('screen-prof-overview').classList.contains('active');
+    if (s.phase === 'finished' && onOverview) {
+        renderSessionOverview(s);
+        return;
+    }
+    renderSession(s);
+}
+
+// The instructor screen for the session's phase, filled from /api/state.
+function renderSession(s) {
     APP.ai = s.ai;
+    APP.sessionName = s.name;
     APP.playMode = s.settings.play_mode;
     APP.totalRounds = s.total_rounds;
     renderAiUsage(s.ai_usage);
-    connectWS();
+    stopLiveCountdown();
     if (s.phase === 'finished') {
         renderProfResults({ teams: s.teams_summary, standings: s.standings, prizes: s.prizes,
-                            game_num: s.game_num });
+                            game_num: s.game_num, end: s.game_meta && s.game_meta.end,
+                            weeks_played: s.weeks_played, game_error: s.game_error });
     } else if (s.phase === 'lobby') {
         initLobbyFromState(s);
-        initLobby();
         showScreen('screen-lobby');
     } else if (s.phase === 'designing') {
         initDesigningFromState(s);

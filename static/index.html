@@ -4,12 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Beer Game</title>
-<link rel="stylesheet" href="/static/css/style.css?v=34">
+<link rel="stylesheet" href="/static/css/style.css?v=35">
 </head>
 <body>
 
 <!-- WebSocket reconnection banner -->
-<div id="wsReconnectBanner" style="display:none;position:fixed;top:0;left:0;right:0;z-index:99999;background:#E74C3C;color:white;text-align:center;padding:10px 16px;font-weight:700;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,0.3)">
+<div id="wsReconnectBanner" role="status" style="display:none;position:fixed;top:0;left:0;right:0;z-index:99999;background:#E74C3C;color:white;text-align:center;padding:10px 16px;font-weight:700;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,0.3)">
     <span id="wsReconnectText">Connection lost. Reconnecting...</span>
 </div>
 
@@ -626,6 +626,14 @@
      PROFESSOR SCREENS
      ════════════════════════════════════════════════════════════ -->
 
+<!-- Session bar: shown on every instructor screen of an open session -->
+<div class="session-bar" id="sessionBar" style="display:none">
+    <div class="session-bar-inner">
+        <button class="btn btn-outline btn-sm" onclick="backToSessions()">&larr; All sessions</button>
+        <span class="session-bar-name" id="sessionBarName"></span>
+    </div>
+</div>
+
 <!-- Sign-in Screen (instructor) -->
 <div class="screen" id="screen-setup">
     <div class="card" style="max-width:500px;margin:40px auto">
@@ -687,7 +695,7 @@
     <div class="card" style="max-width:480px;margin:60px auto;text-align:center">
         <h2>Session not available</h2>
         <p class="text-muted mt-12" id="sessionGoneMsg">
-            This session no longer exists or was deleted by the professor.
+            This session no longer exists or was deleted by the instructor.
         </p>
         <button class="btn btn-primary mt-20" onclick="leaveGoneScreen()">OK</button>
     </div>
@@ -707,9 +715,6 @@
 
 <!-- Lobby Screen (professor) -->
 <div class="screen" id="screen-lobby">
-    <div class="flex items-center mb-12">
-        <button class="btn btn-outline btn-sm" onclick="backToSessions()">&larr; Back to Sessions</button>
-    </div>
     <div class="two-col">
         <div>
             <div class="card">
@@ -727,6 +732,7 @@
                 </div>
                 <div class="player-list" id="playerList"></div>
                 <div class="empty-state" id="noPlayersMsg">Waiting for students to join...</div>
+                <p class="hint mt-8" id="teamPlanNote"></p>
             </div>
         </div>
         <div>
@@ -745,39 +751,39 @@
                 <div class="settings-grid">
                     <div class="form-group">
                         <label for="set-rounds">Weeks per game</label>
-                        <input type="number" id="set-rounds" value="36" min="1" onchange="updateSetting('rounds', this.value)">
+                        <input type="number" id="set-rounds" min="1" onchange="updateSetting('rounds', this.value)">
                         <div class="hint">Orders placed in the last weeks do not arrive before the end.</div>
                     </div>
                     <div class="form-group">
                         <label for="set-total_games">Games per session</label>
-                        <input type="number" id="set-total_games" value="3" min="1" onchange="updateSetting('total_games', this.value)">
+                        <input type="number" id="set-total_games" min="1" onchange="updateSetting('total_games', this.value)">
                     </div>
                     <div class="form-group">
                         <label for="set-warm_up_weeks">Warm-up weeks</label>
-                        <input type="number" id="set-warm_up_weeks" value="0" min="0" onchange="updateSetting('warm_up_weeks', this.value)">
+                        <input type="number" id="set-warm_up_weeks" min="0" onchange="updateSetting('warm_up_weeks', this.value)">
                         <div class="hint">Every order in these first weeks is fixed at the starting flow.</div>
                     </div>
                     <div class="form-group">
                         <label for="set-lead_time">Shipping delay (weeks)</label>
-                        <input type="number" id="set-lead_time" value="2" min="1" max="4" onchange="updateSetting('lead_time', this.value)">
+                        <input type="number" id="set-lead_time" min="1" max="4" onchange="updateSetting('lead_time', this.value)">
                         <div class="hint">An order arrives this many weeks plus one after it is placed.</div>
                     </div>
                     <div class="form-group">
                         <label for="set-initial_inventory">Starting inventory</label>
-                        <input type="number" id="set-initial_inventory" value="12" min="0" onchange="updateSetting('initial_inventory', this.value)">
+                        <input type="number" id="set-initial_inventory" min="0" onchange="updateSetting('initial_inventory', this.value)">
                     </div>
                     <div class="form-group">
                         <label for="set-initial_pipeline">Starting flow (units per week)</label>
-                        <input type="number" id="set-initial_pipeline" value="4" min="0" onchange="updateSetting('initial_pipeline', this.value)">
+                        <input type="number" id="set-initial_pipeline" min="0" onchange="updateSetting('initial_pipeline', this.value)">
                         <div class="hint">In every shipping and production slot, and every stage's first order.</div>
                     </div>
                     <div class="form-group">
                         <label for="set-holding_cost">Holding cost ($ per unit and week)</label>
-                        <input type="number" id="set-holding_cost" value="0.50" step="0.1" min="0" onchange="updateSetting('holding_cost', this.value)">
+                        <input type="number" id="set-holding_cost" step="0.1" min="0" onchange="updateSetting('holding_cost', this.value)">
                     </div>
                     <div class="form-group">
                         <label for="set-backlog_cost">Backlog cost ($ per unit and week)</label>
-                        <input type="number" id="set-backlog_cost" value="1.00" step="0.1" min="0" onchange="updateSetting('backlog_cost', this.value)">
+                        <input type="number" id="set-backlog_cost" step="0.1" min="0" onchange="updateSetting('backlog_cost', this.value)">
                     </div>
                 </div>
                 <div class="form-group mt-8">
@@ -800,15 +806,15 @@
                     <div class="settings-grid">
                         <div class="form-group">
                             <label for="set-step_demand_before">Demand before the step</label>
-                            <input type="number" id="set-step_demand_before" value="4" min="0" onchange="updateSetting('step_demand_before', this.value)">
+                            <input type="number" id="set-step_demand_before" min="0" onchange="updateSetting('step_demand_before', this.value)">
                         </div>
                         <div class="form-group">
                             <label for="set-step_demand_after">Demand from the step on</label>
-                            <input type="number" id="set-step_demand_after" value="8" min="0" onchange="updateSetting('step_demand_after', this.value)">
+                            <input type="number" id="set-step_demand_after" min="0" onchange="updateSetting('step_demand_after', this.value)">
                         </div>
                         <div class="form-group">
                             <label for="set-step_round">Week of the step</label>
-                            <input type="number" id="set-step_round" value="5" min="1" onchange="updateSetting('step_round', this.value)">
+                            <input type="number" id="set-step_round" min="1" onchange="updateSetting('step_round', this.value)">
                         </div>
                     </div>
                 </div>
@@ -816,15 +822,15 @@
                     <div class="settings-grid">
                         <div class="form-group">
                             <label for="set-demand_mean">Mean demand</label>
-                            <input type="number" id="set-demand_mean" value="4" min="0" step="0.5" onchange="updateSetting('demand_mean', this.value)">
+                            <input type="number" id="set-demand_mean" min="0" step="0.5" onchange="updateSetting('demand_mean', this.value)">
                         </div>
                         <div class="form-group">
                             <label for="set-demand_std">Standard deviation</label>
-                            <input type="number" id="set-demand_std" value="2" min="0" step="0.5" onchange="updateSetting('demand_std', this.value)">
+                            <input type="number" id="set-demand_std" min="0" step="0.5" onchange="updateSetting('demand_std', this.value)">
                         </div>
                         <div class="form-group">
                             <label for="set-demand_seed">Random seed</label>
-                            <input type="number" id="set-demand_seed" value="1" min="0" onchange="updateSetting('demand_seed', this.value)">
+                            <input type="number" id="set-demand_seed" min="0" onchange="updateSetting('demand_seed', this.value)">
                             <div class="hint">The same seed gives the same demand in every game.</div>
                         </div>
                     </div>
@@ -846,7 +852,8 @@
         <div class="progress-bar"><div class="fill" id="lockInBar" style="width:0%"></div></div>
         <div class="progress-text mt-12" id="profReadyProgress">Ready to start: 0 / 0</div>
         <div class="mt-16" id="teamsOverview"></div>
-        <button class="btn btn-green btn-lg mt-20" id="beginBtn" onclick="beginGame()" disabled style="width:100%">Begin game</button>
+        <button class="btn btn-green btn-lg mt-20" id="beginBtn" onclick="beginGame()" style="width:100%">Begin game</button>
+        <p class="hint mt-8">You can begin at any time. A player who has not locked in plays with the instructions they locked in last time, or with the default goal (lowest total cost of the team).</p>
     </div>
 </div>
 
@@ -856,6 +863,22 @@
         <h2>Game paused</h2>
         <p id="pauseDetail"></p>
         <button class="btn btn-primary" onclick="resumeGame()">Resume</button>
+    </div>
+    <div class="card live-panel" id="livePanel">
+        <div class="flex justify-between items-center" style="flex-wrap:wrap;gap:12px">
+            <div>
+                <h2 id="liveTitle" style="margin:0">Game running</h2>
+                <p class="text-muted text-sm mt-4" id="liveSummary" aria-live="polite"></p>
+            </div>
+            <div class="flex gap-12" style="flex-wrap:wrap">
+                <button class="btn btn-primary btn-sm" id="advanceBtn" onclick="advanceWeek()" disabled>Advance now</button>
+                <button class="btn btn-outline btn-sm" id="pauseBtn" onclick="pauseGame()">Pause</button>
+                <button class="btn btn-outline btn-sm" id="resumeBtn" onclick="resumeGame()" style="display:none">Resume</button>
+                <button class="btn btn-accent btn-sm" onclick="endGame()">End game</button>
+            </div>
+        </div>
+        <p class="hint mt-8" id="advanceHint">Advance now closes the week at once. A player who has not ordered repeats their last order, marked as automatic in the data.</p>
+        <div class="live-teams mt-12" id="liveTeams"></div>
     </div>
     <div class="card">
         <div class="flex justify-between items-center mb-12">
@@ -872,6 +895,9 @@
 
 <!-- Results Screen (professor) -->
 <div class="screen" id="screen-prof-results">
+    <div class="card end-note" id="gameEndNote" role="status" style="display:none">
+        <p id="gameEndText"></p>
+    </div>
     <div class="card">
         <h2>Ranking by team cost <span class="text-muted text-sm" id="profLeaderboardNote" style="font-weight:400"></span></h2>
         <div id="finalLeaderboard" class="mt-12"></div>
@@ -944,6 +970,7 @@
 <div class="screen" id="screen-student-design">
     <div class="card">
         <div id="studentTeamInfo"></div>
+        <p class="hint mt-8 multi-role-note"></p>
         <div class="divider"></div>
         <div id="strategyPickers"></div>
         <button class="btn btn-green btn-lg mt-20" style="width:100%" onclick="lockIn()" id="lockInBtn">Lock In</button>
@@ -959,15 +986,20 @@
         <div class="progress-text mt-16" id="lockWaitProgress">0 / 0 locked in</div>
         <div class="progress-text mt-8" id="readyProgress">0 / 0 ready</div>
         <button class="btn btn-primary btn-lg mt-20" id="readyBtn" style="width:100%" onclick="pressReady()">I'm ready</button>
-        <button class="btn btn-outline btn-sm mt-12" style="width:100%" onclick="unlockStrategies()">&larr; Back &mdash; edit my strategies</button>
+        <button class="btn btn-outline btn-sm mt-12" style="width:100%" onclick="unlockStrategies()">&larr; Back: edit my instructions</button>
         <p class="text-muted mt-12" id="readyHint" style="display:none">Waiting for your instructor to begin the game<span class="waiting-dots"></span></p>
     </div>
 </div>
 
 <!-- Student Playing -->
 <div class="screen" id="screen-student-playing">
-    <!-- Role tabs for dual-role players -->
+    <p class="hint mb-8 multi-role-note"></p>
+    <!-- Role tabs for players with more than one role -->
     <div class="tabs" id="roleTabs" style="display:none"></div>
+
+    <div class="card mb-12 pause-banner" id="studentPauseNote" role="status" style="display:none">
+        <p>The game is paused. Please wait for your instructor.</p>
+    </div>
 
     <!-- Order form for human seats, above the board so it is visible without scrolling -->
     <div id="humanOrderPanel" class="card mb-12" style="display:none;border:2px solid var(--accent);background:var(--card)">
@@ -1584,10 +1616,6 @@
         <canvas id="chartCost" class="chart-canvas" style="height:160px"></canvas>
     </div>
 
-    <div class="card mt-16 pause-banner" id="studentPauseNote" role="status" style="display:none">
-        <p>The game is paused. Please wait for your instructor.</p>
-    </div>
-
     <!-- Shown while a week is being played -->
     <div class="card mt-16" id="roundProcessingNote" style="display:none;text-align:center">
         <div class="boot-spinner" style="margin: 0 auto 10px"></div>
@@ -1655,15 +1683,15 @@
 </div>
 
 
-<script src="/static/js/core.js?v=34"></script>
-<script src="/static/js/ws.js?v=34"></script>
-<script src="/static/js/sessions.js?v=34"></script>
-<script src="/static/js/lobby.js?v=34"></script>
-<script src="/static/js/results.js?v=34"></script>
-<script src="/static/js/team-summary.js?v=34"></script>
-<script src="/static/js/student.js?v=34"></script>
-<script src="/static/js/board.js?v=34"></script>
-<script src="/static/js/charts.js?v=34"></script>
-<script src="/static/js/main.js?v=34"></script>
+<script src="/static/js/core.js?v=35"></script>
+<script src="/static/js/ws.js?v=35"></script>
+<script src="/static/js/sessions.js?v=35"></script>
+<script src="/static/js/lobby.js?v=35"></script>
+<script src="/static/js/results.js?v=35"></script>
+<script src="/static/js/team-summary.js?v=35"></script>
+<script src="/static/js/student.js?v=35"></script>
+<script src="/static/js/board.js?v=35"></script>
+<script src="/static/js/charts.js?v=35"></script>
+<script src="/static/js/main.js?v=35"></script>
 </body>
 </html>

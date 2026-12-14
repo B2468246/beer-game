@@ -41,107 +41,124 @@ function updateGamesRemaining(player, s) {
     }
 }
 
+// After a reconnect or a phase change: show the session as the server has it now.
+async function resyncStudent() {
+    if (!APP.sessionId || !APP.playerSecret) return;
+    const s = await fetchState();
+    if (s.status === 404) { handleSessionGone(); return; }
+    if (s.status === 401) { handleSocketRefused(); return; }
+    if (s.error) return;   // the next reconnect tries again
+    handleReconnect(s);
+}
+
+// Show the screen for the session's phase, filled from /api/state.
 function handleReconnect(s) {
     const player = s.players[APP.playerId];
     APP.roles = player.roles || [];
-    APP.activeRole = APP.roles[0] || null;
+    if (!APP.roles.includes(APP.activeRole)) APP.activeRole = APP.roles[0] || null;
     APP.totalRounds = s.total_rounds;
     if (s.settings && s.settings.play_mode) APP.playMode = s.settings.play_mode;
-    // Find team
-    for (const t of s.teams) {
-        if (t.members.some(m => (m.id || m) === APP.playerId)) {
-            APP.teamId = t.id;
-            break;
-        }
-    }
+    const team = s.teams.find(t => t.members.some(m => m.id === APP.playerId));
+    APP.teamId = team ? team.id : null;
 
     document.getElementById('welcomeName').textContent = APP.playerName;
     updateGamesRemaining(player, s);
     updatePlayerList(null, s.progress.players);
+    document.querySelectorAll('.multi-role-note').forEach(el => { el.textContent = multiRoleNote(APP.roles); });
+    if (s.phase !== 'finished') document.getElementById('gameOverPeekModal').style.display = 'none';
 
-    if (s.phase === 'lobby') showScreen('screen-student-waiting');
+    // Without a design step (human mode) the design phase lasts only a moment.
+    if (s.phase === 'lobby' || (s.phase === 'designing' && APP.playMode !== 'ai')) {
+        showPhaseScreen('screen-student-waiting');
+    }
     else if (s.phase === 'designing') {
         if (player.locked_in) {
-            showScreen('screen-student-locked');
+            showPhaseScreen('screen-student-locked');
             initDesigningFromState(s);
-        } else { buildStudentDesignScreen(s); showScreen('screen-student-design'); }
+        } else if (team) {
+            buildDesignScreen(team, player.custom_prompts || {});
+            if (guideShown.ai) showPhaseScreen('screen-student-design');
+            else showGuide('ai', 'screen-student-design', resyncStudent);
+        }
     }
     else if (s.phase === 'playing') {
-        showScreen('screen-student-playing');
+        showPhaseScreen('screen-student-playing');
         initStudentPlayingFromState(s);
         if (s.open_orders && s.open_orders.length) {
             renderOrderForms(s.open_orders, s.open_orders[0].view.week);
+        } else {
+            closeOrderForms();
         }
         renderPause(s.paused);
     }
     else if (s.phase === 'finished') {
         renderStudentResultScreen({ teams: s.teams_summary, standings: s.standings,
                                     prizes: s.prizes, game_num: s.game_num }, s);
-        showScreen('screen-student-results');
+        showPhaseScreen('screen-student-results');
     }
 }
 
-// ── Student: Game Started ──────────────────────────────
-function handleStudentGameStarted(msg) {
-    // Find this player's team and roles
-    for (const team of msg.teams) {
-        for (const member of team.members) {
-            if ((member.id || member) === APP.playerId) {
-                APP.teamId = team.id;
-                APP.roles = member.roles;
-                APP.activeRole = APP.roles[0];
-                if (APP.playMode === 'human') {
-                    // Human mode: skip design — guide shown on game_begin
-                    return;
-                }
-                // AI mode: show guide first, then design screen
-                showGuide('ai', 'screen-student-design', () => {
-                    buildDesignScreenFromTeam(team, msg.teams);
-                });
-                return;
-            }
-        }
-    }
+// While the guide is open, the screens behind it are only updated; closing the guide
+// shows the current one.
+function showPhaseScreen(id) {
+    if (!guidePendingScreen) showScreen(id);
 }
 
-function buildStudentDesignScreen(s) {
-    for (const team of s.teams) {
-        if (team.members.some(m => (m.id || m) === APP.playerId)) {
-            APP.teamId = team.id;
-            buildDesignScreenFromTeam(team, s.teams);
-            return;
-        }
+// A player with more than one role is told why (small team or the only player).
+function multiRoleNote(roles) {
+    if (roles.length === ROLES.length) {
+        return 'You play all four roles because you are the only player. In class, each role ' +
+            'is played by a different person who sees only their own stage.';
     }
+    if (roles.length > 1) {
+        return `Your team has fewer than four players, so you play neighboring roles: the ${roles.join(' and the ')}.`;
+    }
+    return '';
 }
 
-function buildDesignScreenFromTeam(team, allTeams) {
-    // Team info
-    const infoDiv = document.getElementById('studentTeamInfo');
+// ── Student: a game begins ─────────────────────────────
+function handleStudentGameBegin() {
+    closeOrderForms();
+    if (APP.playMode === 'human') showGuide('human', 'screen-student-playing', resyncStudent);
+    else resyncStudent();
+}
+
+// The design screen: one instructions box per role, filled with the instructions the
+// player locked in last time. A resync while the player is typing keeps the text.
+function buildDesignScreen(team, saved) {
+    const typing = document.getElementById('screen-student-design').classList.contains('active');
+    const typed = {};
+    if (typing) {
+        document.querySelectorAll('.strategy-textarea').forEach(t => { typed[t.dataset.role] = t.value; });
+    }
     const teammates = team.members.map(m => {
         const roles = m.roles || [];
         return `<span class="role-badge ${roles[0]}">${roles.join(', ')}</span> ${escapeHtml(m.name)}${m.id === APP.playerId ? ' (you)' : ''}`;
     }).join('<br>');
-    infoDiv.innerHTML = `<h2>${escapeHtml(team.name)}</h2><div class="text-sm mt-8">${teammates}</div>`;
+    document.getElementById('studentTeamInfo').innerHTML =
+        `<h2>${escapeHtml(team.name)}</h2><div class="text-sm mt-8">${teammates}</div>`;
 
-    // Strategy pickers — free-text prompt per role
     const pickers = document.getElementById('strategyPickers');
-    pickers.innerHTML = '';
-    for (const role of APP.roles) {
-        pickers.innerHTML += `
+    pickers.innerHTML = APP.roles.map(role => `
         <div class="mb-20">
-            <h3><span class="role-badge ${role}">${role}</span> — Design Your Agent</h3>
-            <p class="hint mt-4 mb-8">Write instructions that tell your AI agent how to decide its order each week.</p>
-            <textarea id="custom-prompt-${role}" class="strategy-textarea" maxlength="${APP.config.limits.max_prompt_chars}" placeholder="e.g. Order exactly what was demanded. / Keep a safety stock of 5 units above expected demand. / Match the average of the last 3 incoming orders plus 2 extra."></textarea>
-        </div>`;
+            <h3><label for="custom-prompt-${role}"><span class="role-badge ${role}">${role}</span> Instructions for your agent</label></h3>
+            <p class="hint mt-4 mb-8">Tell your AI agent how to decide its order each week. If you leave this empty, the agent simply aims for the lowest total cost of the team.</p>
+            <textarea id="custom-prompt-${role}" data-role="${role}" class="strategy-textarea" maxlength="${APP.config.limits.max_prompt_chars}" placeholder="e.g. Order exactly what was demanded. / Keep a safety stock of 5 units above expected demand. / Match the average of the last 3 incoming orders plus 2 extra."></textarea>
+        </div>`).join('');
+    for (const role of APP.roles) {
+        document.getElementById(`custom-prompt-${role}`).value = typed[role] ?? saved[role] ?? '';
     }
 }
 
 async function lockIn() {
     const custom_prompts = {};
     for (const role of APP.roles) {
-        const prompt = document.getElementById(`custom-prompt-${role}`).value.trim();
-        if (!prompt) { alert(`Please write instructions for the ${role}.`); return; }
-        custom_prompts[role] = prompt;
+        custom_prompts[role] = document.getElementById(`custom-prompt-${role}`).value.trim();
+    }
+    const empty = APP.roles.filter(role => !custom_prompts[role]);
+    if (empty.length && !confirm(`The instructions for the ${empty.join(' and the ')} are empty. ` +
+                                 'That agent will simply aim for the lowest total cost of the team. Lock in anyway?')) {
+        return;
     }
     const result = await api('/api/lock-in', { custom_prompts });
     if (result.error) { alert(result.error); return; }
@@ -176,12 +193,17 @@ function renderOrderForms(requests, week) {
     const submitBtn = document.getElementById('humanOrderSubmitBtn');
     const waiting = document.getElementById('humanOrderWaiting');
 
+    // A resync while the player is typing keeps what they typed.
+    const typed = {};
+    if (APP.openWeek === week) {
+        forms.querySelectorAll('.human-order-input').forEach(i => { typed[i.dataset.role] = i.value; });
+    }
     APP.openWeek = week;
     APP.openViews = {};
     requests.forEach(r => { APP.openViews[r.role] = r.view; });
     document.getElementById('humanOrderTitle').textContent = `${weekLabel(week, APP.totalRounds)}: place your order`;
     forms.className = requests.length > 1 ? 'order-forms multi' : 'order-forms';
-    forms.innerHTML = requests.map(orderFormHtml).join('');
+    forms.innerHTML = requests.map(r => orderFormHtml(r, typed[r.role])).join('');
 
     const allSubmitted = requests.every(r => r.submitted != null);
     submitBtn.style.display = allSubmitted ? 'none' : '';
@@ -199,7 +221,7 @@ function renderOrderForms(requests, week) {
     }
 }
 
-function orderFormHtml(r) {
+function orderFormHtml(r, typed) {
     const figures = seatFields(r.role).map(([key, label, help]) => `
         <div class="figure" title="${escapeHtml(help)}">
             <div class="figure-label">${label}</div>
@@ -218,7 +240,7 @@ function orderFormHtml(r) {
             <label for="${inputId}">${verb}</label>
             <input type="number" id="${inputId}" class="human-order-input" data-role="${r.role}"
                    inputmode="numeric" min="0" max="${APP.config.limits.max_order}" step="1"
-                   value="${r.submitted != null ? r.submitted : ''}"
+                   value="${r.submitted != null ? r.submitted : escapeHtml(typed || '')}"
                    onkeydown="if(event.key==='Enter')submitHumanOrders()">
             <div class="hint">${last} Whole number from 0 to ${APP.config.limits.max_order}.</div>
         </div>
@@ -329,9 +351,11 @@ function renderStudentRoleData(roleData, round, teamsSummary) {
     }).join('');
 }
 
-// Orders nobody chose: fixed warm-up orders and AI fallbacks.
+// Orders nobody chose: fixed warm-up orders, automatic orders for a player who did not
+// order in time, and AI fallbacks.
 function orderNote(r) {
     if (r.controller === 'warm_up') return ' <span class="text-muted text-xs">(warm-up)</span>';
+    if (r.auto_order) return ' <span class="auto-badge" title="No order was placed in time, so the last order was repeated">auto</span>';
     if (r.ai_fallback) return ' <span class="fallback-badge" title="No AI decision this week: the order was the incoming order">fallback</span>';
     return '';
 }

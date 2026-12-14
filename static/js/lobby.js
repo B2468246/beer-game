@@ -8,15 +8,18 @@ function initLobby() {
 }
 
 function initLobbyFromState(s) {
-    APP.sessionId = s.session_id;
-    APP.ai = s.ai;
     initLobby();
     applySettings(s.settings);
-    renderAiUsage(s.ai_usage);
-    // Restore players
     const players = {};
     for (const [pid, p] of Object.entries(s.players)) players[pid] = { name: p.name };
     updatePlayerList(players, Object.keys(players).length);
+    renderTeamPlan(s.team_plan);
+}
+
+// Instructor: the teams a start would form now (sizes and what that means).
+function renderTeamPlan(plan) {
+    const el = document.getElementById('teamPlanNote');
+    if (el && plan) el.textContent = plan.note;
 }
 
 // Show the server's settings in the lobby form.
@@ -116,28 +119,18 @@ async function startGame() {
     if (result.error) { alert(result.error); return; }
 }
 
-function handleProfGameStarted(msg) {
-    if (APP.playMode === 'human') {
-        // Human mode: skip designing, professor goes to playing screen
-        // (game_begin WS message will handle this)
-        return;
-    }
-    showScreen('screen-prof-designing');
-    renderTeamsOverview(msg.teams);
-    updateLockInProgress(0, countTotalPlayers(msg.teams));
-}
-
 function initDesigningFromState(s) {
     renderTeamsOverview(s.teams);
     const { locked_in: locked, ready, players: total } = s.progress;
     updateLockInProgress(locked, total);
     updateReadyProgress(ready, total);
-    // If this student already pressed Ready, hide the button
-    if (APP.isStudent && APP.playerId && s.players[APP.playerId] && s.players[APP.playerId].ready_to_start) {
+    // A student who pressed Ready sees the waiting hint instead of the button.
+    if (APP.isStudent) {
+        const ready = !!s.players[APP.playerId].ready_to_start;
         const btn = document.getElementById('readyBtn');
-        const hint = document.getElementById('readyHint');
-        if (btn) btn.style.display = 'none';
-        if (hint) hint.style.display = '';
+        btn.style.display = ready ? 'none' : '';
+        btn.disabled = false;
+        document.getElementById('readyHint').style.display = ready ? '' : 'none';
     }
 }
 
@@ -153,16 +146,10 @@ function renderTeamsOverview(teams) {
     }).join('');
 }
 
-function countTotalPlayers(teams) {
-    const ids = new Set();
-    teams.forEach(t => t.members.forEach(m => ids.add(m.id || m)));
-    return ids.size;
-}
-
 function updateLockInProgress(locked, total) {
+    APP.lockedIn = { locked, total };
     document.getElementById('lockInProgress').textContent = `Agents locked in: ${locked} / ${total}`;
     document.getElementById('lockInBar').style.width = total > 0 ? `${(locked/total)*100}%` : '0%';
-    document.getElementById('beginBtn').disabled = locked < total;
 
     const lw = document.getElementById('lockWaitProgress');
     if (lw) lw.textContent = `${locked} / ${total} locked in`;
@@ -196,7 +183,17 @@ async function pressReady() {
     updateReadyProgress(r.ready, r.total);
 }
 
+// The instructor may begin before everyone has locked in (one absent student must not
+// hold up the class).
 async function beginGame() {
+    const { locked, total } = APP.lockedIn || { locked: 0, total: 0 };
+    if (locked < total) {
+        const missing = total - locked;
+        const ok = confirm(`${missing} player${missing === 1 ? ' has' : 's have'} not locked in. ` +
+            'Their agents play with the instructions they locked in last time, or with the default ' +
+            'goal (lowest total cost of the team). Begin now?');
+        if (!ok) return;
+    }
     const r = await api('/api/begin', {});
     if (r.error) alert(r.error);
 }

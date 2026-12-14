@@ -145,18 +145,6 @@ def viewer(request: Request, sid: str = Depends(bound_session_id)) -> Viewer:
     return Viewer(player(request, sid))
 
 
-def not_while_playing(action: str) -> Optional[JSONResponse]:
-    if state["phase"] == "playing":
-        return conflict(f"You cannot {action} while a game is running.")
-    return None
-
-
-def cannot_reset(action: str) -> Optional[JSONResponse]:
-    """Why the instructor cannot go on to another game now, or None."""
-    no_more = game.no_more_games()
-    return not_while_playing(action) or (conflict(no_more) if no_more else None)
-
-
 # ── Server configuration and instructor sign-in ──────────────────────────────
 
 @app.get("/api/config")
@@ -251,6 +239,8 @@ async def delete_session(session_id: str, request: Request):
     require_owner(request, session_id)
     if sessions[session_id]["phase"] == "playing":
         return conflict("You cannot delete a session while a game is running.")
+    await game.stop_loop(session_id)
+    game.forget_session(session_id)
     await ws.close_session_clients(session_id)
     await agents.runtime().forget_session(session_id)
     sessions.pop(session_id, None)
@@ -322,7 +312,6 @@ async def join_game(body: dict, sid: str = Depends(bound_session_id)):
         "name": name,
         "secret_hash": access.secret_hash(secret),
         "roles": [],
-        "strategies": {},
         "custom_prompts": {},
         "locked_in": False,
         "ready_to_start": False,
@@ -334,13 +323,14 @@ async def join_game(body: dict, sid: str = Depends(bound_session_id)):
         "name": name,
         "player_count": len(state["players"]),
         "players": {pid: {"name": p["name"]} for pid, p in state["players"].items()},
+        "team_plan": views.team_plan(),
     })
     return {"player_id": player_id, "name": name, "player_secret": secret}
 
 
 @app.post("/api/start", dependencies=[Depends(instructor)])
 async def start_game():
-    """Assign teams and roles. Human mode starts playing; AI mode opens the design phase."""
+    """Assign teams and roles. AI mode opens the design phase; otherwise play begins."""
     if state["phase"] != "lobby":
         return conflict("The game can only be started from the lobby.")
     if not state["players"]:
@@ -355,7 +345,7 @@ async def start_game():
     state["phase"] = "designing"
     save_state()
     await broadcast({"type": "game_started", "teams": teams_info, "play_mode": play_mode})
-    if play_mode == "human":
+    if not game.needs_design_phase():
         refusal = await game.begin_game()
         if refusal:
             return conflict(refusal)
@@ -378,9 +368,7 @@ async def lock_in(body: dict, player_id: str = Depends(player)):
         return conflict("Instructions can only be locked in during the design phase.")
     player_state = state["players"][player_id]
     instructions = limits.clean_instructions(body.get("custom_prompts"), player_state["roles"])
-    for role, text in instructions.items():
-        player_state["strategies"][role] = "custom"
-        player_state["custom_prompts"][role] = text
+    player_state["custom_prompts"].update(instructions)
     player_state["locked_in"] = True
     save_state()
     return await _broadcast_progress("player_locked_in")
@@ -411,19 +399,60 @@ async def player_ready(player_id: str = Depends(player)):
 
 @app.post("/api/begin", dependencies=[Depends(instructor)])
 async def begin_game():
-    """The instructor begins the game after the design phase."""
+    """The instructor begins the game after the design phase, whenever they choose.
+
+    A player who has not locked in plays with the instructions they locked in last time
+    (or the default objective).
+    """
     refusal = await game.begin_game()
     if refusal:
         return conflict(refusal)
     return {"status": "running"}
 
 
+# ── The instructor's controls while a game runs ──────────────────────────────
+
+def _require_playing() -> Optional[JSONResponse]:
+    return None if state["phase"] == "playing" else conflict("No game is running.")
+
+
+@app.post("/api/pause", dependencies=[Depends(instructor)])
+async def pause_game():
+    """Pause the game: no week closes until the instructor resumes."""
+    refusal = _require_playing()
+    if refusal:
+        return refusal
+    if not await game.pause_game(game.INSTRUCTOR_PAUSE):
+        return conflict("The game is already paused.")
+    return {"status": "paused"}
+
+
 @app.post("/api/resume", dependencies=[Depends(instructor)])
 async def resume_game():
-    """The instructor resumes a game paused by an AI error."""
+    """Resume a game paused by the instructor or by an AI error."""
     if not await game.resume_game():
         return conflict("The game is not paused.")
     return {"status": "running"}
+
+
+@app.post("/api/advance", dependencies=[Depends(instructor)])
+async def advance_week():
+    """Close the open week now. Missing orders repeat each player's last order (auto)."""
+    refusal = _require_playing()
+    if refusal:
+        return refusal
+    if not await game.advance_week():
+        return conflict("No week is waiting for orders right now.")
+    return {"status": "advancing"}
+
+
+@app.post("/api/end", dependencies=[Depends(instructor)])
+async def end_game():
+    """End the running game now; the weeks played so far are the result."""
+    refusal = await game.end_game()
+    if refusal:
+        return conflict(refusal)
+    return {"status": "finished"}
 
 
 # ── Playing ──────────────────────────────────────────────────────────────────
@@ -456,31 +485,34 @@ async def submit_order(body: dict, player_id: str = Depends(player)):
 
 # ── After a game ─────────────────────────────────────────────────────────────
 
-def _reset_player_strategies(player_state: dict) -> None:
-    player_state["strategies"] = {}
-    player_state["custom_prompts"] = {}
-    player_state["locked_in"] = False
-    player_state["ready_to_start"] = False
+async def _clear_for_next_game() -> None:
+    """Archive the finished game and make sure its week loop has ended."""
+    await game.stop_loop(current_session_id.get())
+    archive_current_game()
+    state["current_round"] = 0
+    state["rounds_data"] = {}
+    state["game_error"] = None
+    for p in state["players"].values():
+        p["locked_in"] = False
+        p["ready_to_start"] = False
 
 
 @app.post("/api/restart", dependencies=[Depends(instructor)])
 async def restart_game():
-    """Same teams again: back to the design phase, or straight into play in human mode."""
-    refusal = cannot_reset("restart")
-    if refusal:
-        return refusal
-    if not state["teams"]:
-        return conflict("There is no game to restart yet.")
-    archive_current_game()
+    """Same teams again: back to the design phase (AI mode) or straight into play.
+
+    Players keep the instructions they locked in last time, to edit them.
+    """
+    if state["phase"] != "finished":
+        return conflict("You can play again once the game has finished.")
+    no_more = game.no_more_games()
+    if no_more:
+        return conflict(no_more)
+    await _clear_for_next_game()
     state["phase"] = "designing"
-    state["current_round"] = 0
-    state["rounds_data"] = {}
-    for p in state["players"].values():
-        _reset_player_strategies(p)
     save_state()
     await broadcast({"type": "game_restarted", "teams": teams_overview()})
-    if state["settings"]["play_mode"] == "human":
-        # Nobody writes instructions in human mode, so the next game begins at once.
+    if not game.needs_design_phase():
         refusal = await game.begin_game()
         if refusal:
             return conflict(refusal)
@@ -491,17 +523,17 @@ async def restart_game():
 @app.post("/api/new-game", dependencies=[Depends(instructor)])
 async def new_game():
     """Back to the lobby; teams are formed again on the next start."""
-    refusal = cannot_reset("start a new game")
-    if refusal:
-        return refusal
-    archive_current_game()
+    if state["phase"] not in ("designing", "finished"):
+        return conflict("You can go back to the lobby before a game begins or after it has finished.")
+    no_more = game.no_more_games()
+    if no_more:
+        return conflict(no_more)
+    await _clear_for_next_game()
     state["phase"] = "lobby"
     state["teams"] = []
-    state["rounds_data"] = {}
-    state["current_round"] = 0
     for p in state["players"].values():
         p["roles"] = []
-        _reset_player_strategies(p)
+        p["custom_prompts"] = {}
     save_state()
     await broadcast({"type": "new_game", "player_count": len(state["players"])})
     return {"status": "lobby"}
@@ -510,9 +542,9 @@ async def new_game():
 @app.post("/api/kick-all")
 async def kick_all_players(sid: str = Depends(instructor)):
     """Remove all players, teams and game data; back to an empty lobby."""
-    refusal = not_while_playing("remove the players")
-    if refusal:
-        return refusal
+    if state["phase"] == "playing":
+        return conflict("You cannot remove the players while a game is running.")
+    await game.stop_loop(sid)
     kicked_count = len(state["players"])
     await broadcast({"type": "kicked_all"})
     await ws.close_session_clients(sid, students_only=True)
@@ -520,6 +552,8 @@ async def kick_all_players(sid: str = Depends(instructor)):
     state["teams"] = []
     state["rounds_data"] = {}
     state["game_history"] = []
+    state["game_meta"] = None
+    state["game_error"] = None
     state["current_round"] = 0
     state["phase"] = "lobby"
     save_state()
@@ -528,7 +562,7 @@ async def kick_all_players(sid: str = Depends(instructor)):
 
 @app.get("/api/export-csv", dependencies=[Depends(instructor)])
 async def export_csv():
-    """Results of the current game as CSV."""
+    """Every game of the session as CSV, one row per team, role and week."""
     return Response(
         content=results_csv(),
         media_type="text/csv",

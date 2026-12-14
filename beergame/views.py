@@ -11,12 +11,15 @@ the setting show_total_weeks is on. Broadcasts are filtered the same way
 All functions read the currently bound session through `state`.
 """
 
+import time
 from typing import Callable, Optional
 
 from . import access, agents
 from .access import Viewer
+from .config import RETAILER, ROLES
 from .results import compute_prizes, get_teams_summary, player_standings, teams_overview
 from .store import state
+from .teams import team_plan_note, team_sizes
 
 
 # ── Building blocks ──────────────────────────────────────────────────────────
@@ -33,14 +36,72 @@ def games_played() -> int:
     return len(state.get("game_history", [])) + (1 if state["rounds_data"] else 0)
 
 
+def weeks_played() -> int:
+    """Weeks of the current game whose orders are placed (all teams play in step)."""
+    return max((len(records.get(RETAILER, [])) for records in state["rounds_data"].values()),
+               default=0)
+
+
 def player_info(player: dict) -> dict:
+    """A player as the instructor sees them, and as a student sees themself. The
+    instructions are the last ones the player locked in, kept to edit for the next game."""
     return {"name": player["name"],
             "roles": player["roles"],
             "locked_in": player["locked_in"],
             "ready_to_start": player.get("ready_to_start", False),
-            "strategies": player["strategies"],
+            "custom_prompts": player.get("custom_prompts", {}),
             "games_played": player.get("games_played", 0),
             "games_remaining": max(0, state["settings"]["total_games"] - games_played())}
+
+
+def team_plan() -> dict:
+    """The team sizes a start would form now, with a note for the instructor."""
+    sizes = team_sizes(len(state["players"]))
+    return {"sizes": sizes, "note": team_plan_note(sizes)}
+
+
+# ── The open week and the instructor's live panel ────────────────────────────
+
+def orders_received(week: dict) -> int:
+    return sum(len(roles) for roles in week["orders"].values())
+
+
+def order_seconds_left(week: dict) -> float:
+    """Seconds until the open week closes on its own; the clock stops while paused."""
+    pause = state.get("pause")
+    now = pause["since"] if pause else time.time()
+    return max(0.0, week["deadline"] - now)
+
+
+def live_status() -> Optional[dict]:
+    """The running week for the instructor: every seat of every team, and for human seats
+    of an open week whether the order is in. None when no game is running."""
+    if state["phase"] != "playing":
+        return None
+    week = state.get("open_week")
+    asked = {(r["team_id"], r["role"]) for r in week["requests"]} if week else set()
+    orders = week["orders"] if week else {}
+    teams = []
+    for team in state["teams"]:
+        seats = []
+        for role in ROLES:
+            status = None
+            if (team["id"], role) in asked:
+                status = "submitted" if role in orders.get(team["id"], {}) else "waiting"
+            seats.append({"role": role,
+                          "player_name": state["players"][team["role_map"][role]]["name"],
+                          "controller": team.get("controllers", {}).get(role),
+                          "order_status": status})
+        teams.append({"id": team["id"], "name": team["name"], "seats": seats})
+    return {
+        "week": state["current_round"],
+        "open": bool(week),
+        "orders_received": orders_received(week) if week else 0,
+        "orders_expected": len(week["requests"]) if week else 0,
+        "seconds_left": round(order_seconds_left(week)) if week else None,
+        "advancing": bool(week and week["advance"]),
+        "teams": teams,
+    }
 
 
 def ai_status() -> dict:
@@ -179,6 +240,9 @@ def state_for(viewer: Viewer) -> dict:
             "teams_summary": summaries,
             "standings": player_standings(),
             "open_week": state.get("open_week"),
+            "live": live_status(),
+            "team_plan": team_plan(),
+            "weeks_played": weeks_played(),
             "pause": state.get("pause"),
             "game_meta": state.get("game_meta"),
             "game_error": state.get("game_error"),

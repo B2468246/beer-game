@@ -23,6 +23,9 @@ const APP = {
     accessCode: null,     // instructor: kept in sessionStorage for this tab only
     uiKey: null,          // instructor's own API key (self-hosting only): page memory only
     ai: null,             // AI availability of the open session (instructor)
+    sessionName: '',      // instructor: name of the open session, shown in the session bar
+    paused: false,        // the running game is paused
+    lockedIn: null,       // design phase: {locked, total} players who locked in
 };
 
 // ── Credentials kept in the browser ───────────────────
@@ -57,10 +60,21 @@ function usePlayerIdentity(sid, identity) {
 }
 
 // ── Screens ────────────────────────────────────────────
+// Instructor screens of an open session; they show the session bar with a way back.
+const SESSION_SCREENS = new Set(['screen-lobby', 'screen-prof-designing', 'screen-prof-playing',
+                                 'screen-prof-results', 'screen-prof-overview']);
+
 function showScreen(id) {
     document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
     const el = document.getElementById(id);
     if (el) el.classList.add('active');
+
+    const bar = document.getElementById('sessionBar');
+    if (bar) {
+        const show = !APP.isStudent && SESSION_SCREENS.has(id);
+        bar.style.display = show ? '' : 'none';
+        document.getElementById('sessionBarName').textContent = show ? APP.sessionName : '';
+    }
 
     // Animated gear backdrop ONLY on the API-key screen (prof) and the
     // name-entry screen (student). Everywhere else the original puzzle
@@ -104,10 +118,11 @@ function showGuide(mode, nextScreen, setupFn) {
 
 function dismissGuide() {
     document.getElementById('guideIframe').src = '';
-    if (guidePendingSetup) guidePendingSetup();
+    const setup = guidePendingSetup;
     if (guidePendingScreen) showScreen(guidePendingScreen);
     guidePendingScreen = null;
     guidePendingSetup = null;
+    if (setup) setup();
 }
 
 // ── API helpers ────────────────────────────────────────

@@ -64,7 +64,7 @@ def test_ai_and_human_paths_record_identical_state(client, fake_anthropic):
         play_human_game(client, create_session(client, rounds=36, play_mode="human"), orders)
     )
 
-    decision_fields = {"reasoning", "controller", "ai_fallback", "ai_error"}
+    decision_fields = {"reasoning", "controller", "auto_order", "ai_fallback", "ai_error"}
 
     def mechanics_only(records):
         return {

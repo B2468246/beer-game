@@ -118,6 +118,21 @@ def save_state() -> None:
         print(f"[persist] save failed for {sid}: {e}")
 
 
+SERVER_RESTART_DETAIL = ("The server restarted during this game. "
+                         "The weeks played so far are kept.")
+
+
+def _end_interrupted_game(snapshot: dict) -> None:
+    """A game that was running when the server stopped cannot go on (its week loop is
+    gone): it ends with the weeks played, and the instructor sees why."""
+    snapshot["phase"] = "finished"
+    snapshot["pause"] = None
+    snapshot["open_week"] = None
+    snapshot["game_error"] = SERVER_RESTART_DETAIL
+    if snapshot.get("game_meta"):
+        snapshot["game_meta"]["end"] = "server_restart"
+
+
 def load_all_sessions() -> None:
     """Load every saved session from disk into memory."""
     if not os.path.isdir(SESSIONS_DIR):
@@ -133,12 +148,8 @@ def load_all_sessions() -> None:
             if snapshot.get("format") != SESSION_FORMAT:
                 print(f"[persist] skipped {fname}: saved by an older version")
                 continue
-            # A game interrupted by a restart drops back to designing; the week
-            # loop does not resume on its own, so neither does a pause or an open week.
             if snapshot.get("phase") == "playing":
-                snapshot["phase"] = "designing"
-                snapshot["pause"] = None
-                snapshot["open_week"] = None
+                _end_interrupted_game(snapshot)
             sessions[sid] = snapshot
             loaded += 1
         except Exception as e:

@@ -10,7 +10,7 @@ A FastAPI server with a vanilla JavaScript front end. `python server.py` starts 
 | `beergame/config.py` | Roles, default settings, timing constants, `MAX_ORDER`, small helpers for environment variables. |
 | `beergame/store.py` | Sessions in memory, the session bound to the current request or game task, JSON files in `sessions/`. |
 | `beergame/engine.py` | Game mechanics for one team, week by week: `start_week`, `seat_view` (what a seat sees when it decides), `place_orders`, and the bullwhip ratio. No I/O. |
-| `beergame/game.py` | One week loop for every mode: each seat's order comes from its controller (human or AI); warm-up weeks, pause and resume, crash handling. |
+| `beergame/game.py` | One week loop for every mode: each seat's order comes from its controller (human or AI); warm-up weeks, the instructor's controls (pause, resume, advance now, end), the loop's task per session, crash handling. |
 | `beergame/prompts.py` | Prompt v2 for the AI agents and the answer schema. |
 | `beergame/agents.py` | The Claude call per seat and week, error handling, the fake agent, `AgentRuntime`. |
 | `beergame/usage.py` | Metering of AI calls: tokens and estimated cost per session and per server process, reservations, capacity check. |
@@ -20,7 +20,8 @@ A FastAPI server with a vanilla JavaScript front end. `python server.py` starts 
 | `beergame/api.py` | HTTP routes, the app lifespan, the body size limit and error responses. |
 | `beergame/ws.py` | WebSocket clients per session, their sign-in message, and broadcasting through `views`. |
 | `beergame/results.py` | Team summaries per game (cost and bullwhip per role), standings of players across games, prizes, the game archive. |
-| `beergame/export.py`, `teams.py` | CSV export with the same figures as the order form, team formation. |
+| `beergame/export.py` | CSV export of every game of the session, with the same figures as the order form. |
+| `beergame/teams.py` | Team sizes and roles: teams of four or three, neighboring roles in smaller teams. |
 | `static/` | The single-page front end (`index.html`, `js/`, `css/`) and the in-app guides. |
 
 ## Access and limits
@@ -120,15 +121,63 @@ Each seat's order comes from its controller (`team["controllers"]`, set by
 `game.seat_controllers()` from the play mode). In the first `warm_up_weeks` every order
 is fixed at the starting flow and nobody is asked. AI seats are asked in parallel; human
 seats get an order form through `state["open_week"]` (`order_request` broadcast,
-`POST /api/submit-order`). A human order missing after `HUMAN_ORDER_TIMEOUT_SECONDS`
-becomes the week's incoming order.
+`POST /api/submit-order`). All teams play the same week; the week closes when every
+human order is in, when the instructor presses Advance now, or after
+`HUMAN_ORDER_TIMEOUT_SECONDS` (300; the clock stops while the game is paused). A missing
+human order repeats that player's last order (in week 1 the initial order slip) and is
+recorded with `auto_order=true`.
 
 Each weekly record stores the decision-time figures (`demand`, `incoming_shipment`,
 `shipped`, `inventory`, `backlog`, `pipeline` = in transit, `in_production`,
 `outstanding` = on order before this week's order, `inventory_position`), the `order`,
 `cost` and `cumulative_cost`, plus who decided: `controller` (`ai`, `human` or
-`warm_up`), `reasoning`, `ai_fallback` and `ai_error`. The CSV export uses the same
-labels as the order form.
+`warm_up`), `auto_order`, `reasoning`, `ai_fallback` and `ai_error`. The CSV export uses
+the same labels as the order form.
+
+## Game flow
+
+Phases: `lobby` (players join) → `designing` (teams formed; in AI mode students write
+instructions) → `playing` → `finished`. Only the instructor moves a session on:
+
+| Route | Allowed in | Does |
+|---|---|---|
+| `POST /api/start` | lobby | Forms teams. AI mode opens the design phase; human mode begins at once. |
+| `POST /api/begin` | designing | Begins the game whenever the instructor chooses. A player who has not locked in plays with the instructions they locked in last time, or the default objective. |
+| `POST /api/pause`, `/api/resume` | playing | No week closes while paused; players may still submit. Resume also ends a pause caused by an AI error. |
+| `POST /api/advance` | playing, a human week open | Closes the week now; missing orders become automatic orders. |
+| `POST /api/end` | playing | Cancels the week loop; the weeks played so far are the result (`game_meta.end = "ended"`). |
+| `POST /api/restart` | finished | Play again with the same teams: archives the game, keeps each player's instructions to edit, opens the design phase (AI mode) or begins at once. |
+| `POST /api/new-game` | designing, finished | Archives the game and goes back to the lobby; teams are formed again. |
+| `POST /api/kick-all` | not while playing | Removes every player and every game. |
+
+The week loop of a session runs as one task kept in `game.running_games`; `begin_game`
+refuses while it runs. Routes that reset a session refuse while a game is playing and
+otherwise first stop a loop that is still announcing its results (`game.stop_loop`:
+wait a few seconds, then cancel). Waiting steps (paused, collecting orders) wait on one
+event per session and check their condition again whenever something changes
+(`game.wake`). If the loop crashes, the game ends with the weeks played and
+`game_error`; the instructor sees it on the results screen. A game cut off by a server
+restart ends the same way when the session is loaded again
+(`game_meta.end = "server_restart"`).
+
+**Live panel.** During play the instructor gets `live_status` messages (and `live` in
+`/api/state`): every seat of every team, whether each human seat of the open week has
+ordered, the orders in and expected, and the seconds until the week closes on its own.
+Students never get this message.
+
+**Reload and reconnect.** A student's browser keeps the player secret per session and
+rejoins with it after a reload; `/api/state` carries the open order form
+(`open_orders`). The instructor's tab remembers the open session and opens it again. On
+every WebSocket (re)connection the server sends `ready` and the browser loads the full
+state, so nothing sent while it was away is lost. A socket closed on purpose (leaving a
+session) does not reconnect; a lost one reconnects with growing delays (2 to 15 s).
+
+**Teams.** `teams.team_sizes(n)` makes as few teams as possible with at most four
+players each, sizes as even as possible: 9 players give 3, 3, 3 and 13 give 4, 3, 3, 3.
+A team of two happens only with 2 or 5 players. In a team of fewer than four, each
+player covers a block of neighboring roles (for example Retailer and Wholesaler); one
+player alone plays all four roles. The lobby shows the teams a start would form, and a
+player with more than one role is told why.
 
 ## Results
 
@@ -147,7 +196,8 @@ labels as the order form.
 Each session is saved as JSON in `sessions/` (or `BEERGAME_SESSIONS_DIR`) with
 `"format": 2` (`store.SESSION_FORMAT`). Files saved by an older version (other role
 names and record fields) are skipped at start with a log line. A game that was running
-when the server stopped comes back in the design phase.
+when the server stopped comes back finished, with the weeks played and a note for the
+instructor.
 
 ## AI agents
 
@@ -230,7 +280,14 @@ the session and what is left on the server (`views.ai_usage`).
 Each game stores `game_meta`: game number, play mode, model, `agent_version`,
 `prompt_version`, `max_output_tokens` and every team's instructions per role. The
 archive keeps it, the instructor's `/api/state` returns it with the usage, students never
-get it. The CSV has the columns Game, Controller, AI Fallback, Reasoning and Prompt.
+get it. `game_meta.end` says how the game ended (`complete`, `ended`, `crashed`,
+`server_restart`).
+
+The CSV export (`GET /api/export-csv`) has one row per game, team, role and week for
+every game of the session (archived and current), with the columns Session, Game, Play
+Mode, Team, Role, Player, the weekly figures, Week Cost, Cumulative Cost, Controller,
+Auto Order, AI Fallback, AI Error, Reasoning, Prompt, Model, Agent Version and Prompt
+Version.
 
 ## Tests
 

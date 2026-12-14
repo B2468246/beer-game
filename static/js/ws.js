@@ -1,5 +1,8 @@
 // WebSocket connection and dispatch of server messages.
 // Classic script: functions are global so inline onclick handlers can call them.
+//
+// Every (re)connection ends with the server's "ready" message, after which the browser
+// loads the whole state again (resync), so nothing sent while it was away is missed.
 
 // ── WebSocket ──────────────────────────────────────────
 // A browser cannot send headers on a WebSocket, so the first message says who we are.
@@ -8,40 +11,64 @@ function socketHello() {
     return { owner_token: ownerTokens()[APP.sessionId], access_code: APP.accessCode };
 }
 
+const RECONNECT_FIRST_MS = 2000;
+const RECONNECT_MAX_MS = 15000;
+let reconnectDelay = RECONNECT_FIRST_MS;
+let reconnectTimer = null;
+
+function showReconnectBanner(show) {
+    const banner = document.getElementById('wsReconnectBanner');
+    if (banner) banner.style.display = show ? '' : 'none';
+}
+
+// Close the socket on purpose: no reconnect, no banner.
+function disconnectWS() {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    const ws = APP.ws;
+    APP.ws = null;
+    if (ws) {
+        ws.onopen = ws.onmessage = ws.onclose = null;
+        try { ws.close(); } catch (e) {}
+    }
+    showReconnectBanner(false);
+}
+
 function connectWS() {
+    disconnectWS();
     if (!APP.sessionId) return; // not bound to a session yet
     if (APP.isStudent && !APP.playerSecret) return; // joins first
-    try { if (APP.ws) APP.ws.close(); } catch (e) {}
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     const ws = new WebSocket(`${proto}://${location.host}/ws?session_id=${encodeURIComponent(APP.sessionId)}`);
     APP.ws = ws;
-    ws.onopen = () => {
-        ws.send(JSON.stringify(socketHello()));
-        const banner = document.getElementById('wsReconnectBanner');
-        if (banner) banner.style.display = 'none';
-    };
-    ws.onmessage = (e) => {
-        const msg = JSON.parse(e.data);
-        handleWSMessage(msg);
-    };
-    ws.onclose = async (ev) => {
-        if (APP.ws !== ws) return; // replaced by a newer socket
-        // 1008: unknown session. 4401: our credentials were refused.
-        if (ev && ev.code === 1008) { handleSessionGone(); return; }
-        if (ev && ev.code === 4401) { handleSocketRefused(); return; }
-        if (APP.sessionId) {
-            const info = await api('/api/join-info');
-            if (info.status === 404) { handleSessionGone(); return; }
-        }
-        // Show reconnection banner
-        const banner = document.getElementById('wsReconnectBanner');
-        if (banner) banner.style.display = '';
-        setTimeout(() => { if (APP.ws === ws) connectWS(); }, 2000);
-    };
+    ws.onopen = () => ws.send(JSON.stringify(socketHello()));
+    ws.onmessage = (e) => handleWSMessage(JSON.parse(e.data));
+    ws.onclose = (ev) => handleSocketClosed(ws, ev);
+}
+
+async function handleSocketClosed(ws, ev) {
+    if (APP.ws !== ws) return; // replaced or closed on purpose
+    // 1008: unknown session. 4401: our credentials were refused.
+    if (ev && ev.code === 1008) { handleSessionGone(); return; }
+    if (ev && ev.code === 4401) { handleSocketRefused(); return; }
+    showReconnectBanner(true);
+    const info = await api('/api/join-info');
+    if (APP.ws !== ws) return;
+    if (info.status === 404) { handleSessionGone(); return; }
+    reconnectTimer = setTimeout(() => { if (APP.ws === ws) connectWS(); }, reconnectDelay);
+    reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX_MS);
+}
+
+// Subscribed: hide the banner and load the full state again.
+function handleSocketReady() {
+    reconnectDelay = RECONNECT_FIRST_MS;
+    showReconnectBanner(false);
+    if (APP.isStudent) resyncStudent();
+    else resyncInstructor();
 }
 
 function handleSocketRefused() {
-    APP.ws = null;
+    disconnectWS();
     if (APP.isStudent) {
         usePlayerIdentity(APP.sessionId, null);
         alert('Your place in this session was not found. Please join again.');
@@ -53,27 +80,30 @@ function handleSocketRefused() {
 
 function handleWSMessage(msg) {
     switch(msg.type) {
+        case 'ready':
+            handleSocketReady();
+            break;
         case 'error':
-            if (msg.message === 'unknown_session') {
-                handleSessionGone();
-            } else if (msg.message === 'game_crashed' && !APP.isStudent) {
-                alert(msg.detail);
-                openSession(APP.sessionId);
-            }
-            return;
+            if (msg.message === 'unknown_session') handleSessionGone();
+            break;
         case 'game_paused':
-            renderPause(msg.pause);
+            renderPause(APP.isStudent ? true : msg.pause);
             break;
         case 'game_resumed':
             renderPause(null);
             break;
+        case 'live_status':
+            renderLivePanel(msg.live);
+            break;
         case 'player_joined':
             updatePlayerList(msg.players, msg.player_count);
+            if (msg.team_plan) renderTeamPlan(msg.team_plan);
             break;
         case 'game_started':
+        case 'game_restarted':
             if (msg.play_mode) APP.playMode = msg.play_mode;
-            if (APP.isStudent) handleStudentGameStarted(msg);
-            else handleProfGameStarted(msg);
+            if (APP.isStudent) resyncStudent();
+            else resyncInstructor();
             break;
         case 'player_locked_in':
             updateLockInProgress(msg.locked_count, msg.total_count);
@@ -84,14 +114,8 @@ function handleWSMessage(msg) {
         case 'game_begin':
             if (msg.play_mode) APP.playMode = msg.play_mode;
             APP.totalRounds = msg.total_rounds || null;  // students get it only when shown
-            if (APP.isStudent) {
-                if (APP.playMode === 'human') {
-                    showGuide('human', 'screen-student-playing');
-                } else {
-                    showScreen('screen-student-playing');
-                }
-            }
-            else showScreen('screen-prof-playing');
+            if (APP.isStudent) handleStudentGameBegin();
+            else handleProfGameBegin();
             break;
         case 'order_request':
             if (APP.isStudent) handleOrderRequest(msg);
@@ -113,17 +137,9 @@ function handleWSMessage(msg) {
         case 'game_finished':
             handleGameFinished(msg);
             break;
-        case 'game_restarted':
-            if (APP.isStudent) handleStudentGameStarted({teams: msg.teams});
-            else handleProfGameStarted({teams: msg.teams});
-            break;
         case 'new_game':
-            if (APP.isStudent) {
-                showScreen('screen-student-waiting');
-                document.getElementById('waitingPlayerCount').textContent = msg.player_count;
-            } else {
-                fetchState().then(s => { initLobbyFromState(s); showScreen('screen-lobby'); });
-            }
+            if (APP.isStudent) resyncStudent();
+            else resyncInstructor();
             break;
         case 'settings_updated':
             applySettings(msg.settings);
@@ -131,12 +147,12 @@ function handleWSMessage(msg) {
         case 'kicked_all':
             if (APP.isStudent) {
                 // Wipe local identity and bounce back to join screen
-                APP.ws = null;
+                disconnectWS();
                 usePlayerIdentity(APP.sessionId, null);
                 alert('Your instructor has reset the session. Please join again.');
                 showScreen('screen-join');
             } else {
-                fetchState().then(s => { initLobbyFromState(s); showScreen('screen-lobby'); });
+                resyncInstructor();
             }
             break;
     }

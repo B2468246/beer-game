@@ -69,16 +69,14 @@ async function bootStudent() {
     connectWS();
 }
 
-// Called when the backend says the current session doesn't exist anymore
-// (deleted by the prof, container restart, etc.). Bounces to a friendly
-// screen so both prof and student aren't stuck on an empty screen.
+// The server no longer has the session (deleted, or lost in a restart without a
+// persistent disk): a screen that says so instead of an empty page.
 function handleSessionGone() {
-    try { if (APP.ws) APP.ws.close(); } catch (e) {}
-    APP.ws = null;
+    disconnectWS();
     const msg = document.getElementById('sessionGoneMsg');
     if (msg) {
         msg.textContent = APP.isStudent
-            ? 'This session no longer exists. Ask your professor for a new join link.'
+            ? 'This session no longer exists. Ask your instructor for a new join link.'
             : 'This session was deleted or is no longer available. Going back to the sessions list.';
     }
     // Drop any stale session id so the next action re-binds cleanly.
@@ -86,6 +84,7 @@ function handleSessionGone() {
         try { localStorage.removeItem('beer_student_session'); } catch (e) {}
     } else if (APP.sessionId) {
         forgetOwnerToken(APP.sessionId);
+        rememberOpenSession(null);
     }
     APP.sessionId = null;
     showScreen('screen-session-gone');
@@ -106,7 +105,14 @@ function bootInstructor() {
     try { APP.accessCode = sessionStorage.getItem('beer_access_code'); } catch (e) {}
     const c = APP.config;
     if ((c.access_code_required && !APP.accessCode) || c.ui_key_allowed) showSignIn();
-    else showSessionsScreen();
+    else showStartScreen();
+}
+
+// After sign-in or a reload: the session this tab had open, or the sessions list.
+async function showStartScreen() {
+    const sid = rememberedOpenSession();
+    if (sid && ownerTokens()[sid]) await openSession(sid);
+    else await showSessionsScreen();
 }
 
 function showSignIn(message) {
@@ -139,14 +145,13 @@ async function submitSignIn() {
         keyInput.value = '';
     }
     error.textContent = '';
-    await showSessionsScreen();
+    await showStartScreen();
 }
 
 // The access code was refused (changed on the server, or too many attempts).
 function signOut(message) {
     APP.accessCode = null;
     try { sessionStorage.removeItem('beer_access_code'); } catch (e) {}
-    try { if (APP.ws) APP.ws.close(); } catch (e) {}
-    APP.ws = null;
+    disconnectWS();
     showSignIn(message);
 }

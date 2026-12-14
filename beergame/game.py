@@ -1,4 +1,4 @@
-"""The game loop: one week step for every play mode.
+"""The game loop: one week step for every play mode, and the instructor's controls.
 
 Every week, every team first receives and ships (engine steps 1 and 2). Then every
 seat decides on the same post-shipping view (engine.seat_view): a human seat through
@@ -7,13 +7,19 @@ weeks every order is fixed. Then the orders are placed and costs booked (steps 4
 
 Who decides a seat is stored per team in team["controllers"] ({role: "human" | "ai"}).
 
+One week loop runs per session at most (`running_games` keeps its task). While it runs
+the instructor can pause and resume it, close the open week at once ("Advance now") or
+end the game; routes that reset the session refuse while a game is playing and stop a
+loop that is still finishing (`stop_loop`). Waiting steps (paused, collecting human
+orders) re-check their condition whenever the session is woken (`wake`).
+
 All functions work on the currently bound session (see store.state).
 """
 
 import asyncio
 import logging
 import time
-from typing import Optional
+from typing import Callable, Optional
 
 from . import access, agents, views
 from .agents import AgentUnavailableError, Seat
@@ -31,17 +37,24 @@ HUMAN = "human"
 AI = "ai"
 WARM_UP = "warm_up"   # the controller recorded for fixed warm-up orders
 
+# How a game ended (game_meta["end"]).
+END_COMPLETE = "complete"
+END_BY_INSTRUCTOR = "ended"
+END_CRASHED = "crashed"
+
 GAME_CRASHED_DETAIL = ("The game stopped because of an unexpected server error. "
                        "The weeks played so far are kept.")
 GAME_STILL_RUNNING = "The previous game is still finishing. Try again in a moment."
+INSTRUCTOR_PAUSE = {"reason": "instructor",
+                    "detail": ("You paused the game. Players can still submit orders; "
+                               "the week closes only after you resume.")}
 
-# Fires once every human seat has submitted its order for the open week, per session.
-# The open week itself (requests and orders so far) is state["open_week"].
-human_orders_ready: dict[str, asyncio.Event] = {}
+# How long a reset waits for a finishing week loop before cancelling it.
+FINISH_GRACE_SECONDS = 5.0
 
-# The running week loop per session, and the event that ends a pause.
+# The running week loop per session, and the event that wakes its waiting steps.
 running_games: dict[str, asyncio.Task] = {}
-resume_events: dict[str, asyncio.Event] = {}
+wake_events: dict[str, asyncio.Event] = {}
 
 
 # ── Seats and starting a game ────────────────────────────────────────────────
@@ -50,6 +63,11 @@ def seat_controllers() -> dict[str, str]:
     """Who decides each role's order in a full team under the session's play mode."""
     source = HUMAN if state["settings"]["play_mode"] == "human" else AI
     return {role: source for role in ROLES}
+
+
+def needs_design_phase() -> bool:
+    """True if students write instructions for their agents before a game begins."""
+    return state["settings"]["play_mode"] == "ai"
 
 
 def decision_weeks() -> int:
@@ -106,7 +124,9 @@ async def begin_game() -> Optional[str]:
     state["pause"] = None
     state["game_error"] = None
     state["open_week"] = None
+    state["current_round"] = 0
     state["demand_sequence"] = generate_demand_sequence(state["settings"])
+    state["rounds_data"] = {team["id"]: {role: [] for role in ROLES} for team in state["teams"]}
     for team in state["teams"]:
         team["controllers"] = seat_controllers()
     state["game_meta"] = _game_meta()
@@ -123,7 +143,8 @@ async def begin_game() -> Optional[str]:
 
 
 def _instructions(team: dict, role: str) -> str:
-    """The instructions the player of `role` wrote for their agent."""
+    """The instructions the player of `role` wrote for their agent (the last ones they
+    locked in; empty means the default objective)."""
     player = state["players"][team["role_map"][role]]
     return player.get("custom_prompts", {}).get(role, "")
 
@@ -136,7 +157,7 @@ def _game_meta() -> dict:
     """Who plays this game: the agent version and the instructions per team and AI seat."""
     meta = {"game_num": len(state.get("game_history", [])) + 1,
             "play_mode": state["settings"]["play_mode"],
-            "agent": None, "instructions": {}}
+            "agent": None, "instructions": {}, "end": None}
     if any(_ai_roles(team) for team in state["teams"]):
         meta["agent"] = agents.runtime().game_meta()
         meta["instructions"] = {team["id"]: {role: _instructions(team, role)
@@ -152,41 +173,120 @@ async def _run_in_session(sid: str):
             await run_game()
         except Exception:
             log.exception("Game loop crashed in session %s", sid)
-            state["phase"] = "finished"
-            state["open_week"] = None
             state["game_error"] = GAME_CRASHED_DETAIL
-            save_state()
-            await broadcast({"type": "error", "message": "game_crashed",
-                             "detail": GAME_CRASHED_DETAIL})
+            try:
+                await _finish_game(END_CRASHED)
+            except Exception:
+                log.exception("Could not report the crash in session %s", sid)
+                state["phase"] = "finished"
+                save_state()
         finally:
             agents.runtime().meter.release(sid)
             if running_games.get(sid) is asyncio.current_task():
                 del running_games[sid]
 
 
-# ── Pause and resume ─────────────────────────────────────────────────────────
+async def stop_loop(sid: str, grace: float = FINISH_GRACE_SECONDS) -> None:
+    """Make sure no week loop of `sid` runs: wait up to `grace` seconds for it to end
+    on its own (it may be announcing the results), then cancel it."""
+    task = running_games.get(sid)
+    if task is None or task.done():
+        return
+    if grace:
+        await asyncio.wait({task}, timeout=grace)
+    if not task.done():
+        task.cancel()
+        await asyncio.wait({task})
 
-async def pause_until_resumed(info: dict) -> None:
-    """Pause the bound session's game and wait until the instructor resumes it."""
-    sid = current_session_id.get()
-    event = resume_events.setdefault(sid, asyncio.Event())
-    if not state.get("pause"):
+
+def forget_session(sid: str) -> None:
+    wake_events.pop(sid, None)
+
+
+# ── Waiting, pause, advance, end ─────────────────────────────────────────────
+
+def wake() -> None:
+    """Let every waiting step of the bound session check its condition again."""
+    event = wake_events.get(current_session_id.get())
+    if event is not None:
+        event.set()
+
+
+async def _wait_until(done: Callable[[], bool],
+                      seconds_left: Callable[[], Optional[float]] = lambda: None) -> None:
+    """Wait until done() is true. Checked again on every wake() and, if seconds_left()
+    gives a number, when that time has passed."""
+    event = wake_events.setdefault(current_session_id.get(), asyncio.Event())
+    while not done():
         event.clear()
-        state["pause"] = {**info, "since": time.time()}
-        save_state()
-        await broadcast({"type": "game_paused", "pause": state["pause"]})
-    await event.wait()
+        try:
+            await asyncio.wait_for(event.wait(), seconds_left())
+        except asyncio.TimeoutError:
+            pass
+
+
+async def pause_game(info: dict) -> bool:
+    """Pause the bound session's game. False if it is already paused."""
+    if state.get("pause"):
+        return False
+    state["pause"] = {**info, "since": time.time()}
+    save_state()
+    await broadcast({"type": "game_paused", "pause": state["pause"]})
+    await broadcast_live()
+    wake()
+    return True
 
 
 async def resume_game() -> bool:
-    """End the bound session's pause. False if the game was not paused."""
-    if not state.get("pause"):
+    """End the bound session's pause. False if the game was not paused.
+
+    The open week's automatic close moves back by the time the game was paused.
+    """
+    pause = state.get("pause")
+    if not pause:
         return False
+    week = state.get("open_week")
+    if week:
+        week["deadline"] += time.time() - pause["since"]
     state["pause"] = None
     save_state()
-    resume_events.setdefault(current_session_id.get(), asyncio.Event()).set()
     await broadcast({"type": "game_resumed"})
+    await broadcast_live()
+    wake()
     return True
+
+
+async def wait_while_paused() -> None:
+    await _wait_until(lambda: not state.get("pause"))
+
+
+async def advance_week() -> bool:
+    """Close the open week now; missing human orders become automatic orders.
+
+    False if no week is waiting for human orders.
+    """
+    week = state.get("open_week")
+    if not week:
+        return False
+    week["advance"] = True
+    save_state()
+    wake()
+    return True
+
+
+async def end_game() -> Optional[str]:
+    """Stop the running game now and show the results of the weeks played. Or why not."""
+    if state["phase"] != "playing":
+        return "No game is running."
+    await stop_loop(current_session_id.get(), grace=0)
+    if state["phase"] == "playing":   # the loop had not finished on its own
+        await _finish_game(END_BY_INSTRUCTOR)
+    return None
+
+
+async def broadcast_live() -> None:
+    """Send the instructor the live status of the running week (views.live_status)."""
+    await broadcast({"type": "live_status", "live": views.live_status()})
 
 
 # ── The weeks ────────────────────────────────────────────────────────────────
@@ -195,14 +295,12 @@ async def run_game():
     """Play every week for every team, then announce the results."""
     settings = state["settings"]
     n_rounds = settings["rounds"]
-
-    team_states = {}
-    for team in state["teams"]:
-        team_states[team["id"]] = new_team_state(settings)
-        state["rounds_data"][team["id"]] = {role: [] for role in ROLES}
+    team_states = {team["id"]: new_team_state(settings) for team in state["teams"]}
 
     for week in range(1, n_rounds + 1):
+        await wait_while_paused()
         state["current_round"] = week
+        await broadcast_live()
         await play_week(team_states, week, state["demand_sequence"][week - 1], settings)
         state["ai_usage"] = agents.runtime().meter.session_report(current_session_id.get())
         save_state()
@@ -213,9 +311,10 @@ async def run_game():
             "teams": get_teams_summary(),
             "ai_usage": views.ai_usage(),
         })
+        await broadcast_live()
         await asyncio.sleep(WEEK_PAUSE_SECONDS)
 
-    await _finish_game()
+    await _finish_game(END_COMPLETE)
 
 
 async def play_week(team_states: dict, week: int, customer_demand: int, settings: dict):
@@ -248,9 +347,14 @@ async def play_week(team_states: dict, week: int, customer_demand: int, settings
             state["rounds_data"][tid][role].append(records[role])
 
 
+def _notes(controller: str, reasoning: str = "", auto_order: bool = False) -> dict:
+    """Who decided a seat's order, stored with the week's record."""
+    return {"reasoning": reasoning, "controller": controller, "auto_order": auto_order,
+            "ai_fallback": False, "ai_error": None}
+
+
 def _warm_up_decision(settings: dict) -> tuple[int, dict]:
-    return settings["initial_pipeline"], {"reasoning": "", "controller": WARM_UP,
-                                          "ai_fallback": False, "ai_error": None}
+    return settings["initial_pipeline"], _notes(WARM_UP)
 
 
 async def _decide(week: int, week_views: dict, settings: dict) -> dict:
@@ -282,8 +386,14 @@ async def _decide(week: int, week_views: dict, settings: dict) -> dict:
     return decisions
 
 
-async def _finish_game():
+async def _finish_game(end: str):
+    """The game is over (played to the end, ended by the instructor, or crashed)."""
     state["phase"] = "finished"
+    state["open_week"] = None
+    state["pause"] = None
+    meta = state.get("game_meta") or {}
+    meta["end"] = end
+    state["game_meta"] = meta
     save_state()
     summaries = get_teams_summary()
     await broadcast({
@@ -292,6 +402,9 @@ async def _finish_game():
         "standings": player_standings(),
         "game_num": views.games_played(),
         "prizes": compute_prizes(summaries, state["settings"]["individual_prizes"]),
+        "end": end,
+        "weeks_played": views.weeks_played(),
+        "game_error": state.get("game_error"),
     })
 
 
@@ -323,10 +436,10 @@ async def _ai_decisions(team: dict, team_views: dict, settings: dict) -> dict:
             else:
                 decisions[role] = result
         if fatal:
-            await pause_until_resumed(fatal.pause_info())
+            await pause_game(fatal.pause_info())
+            await wait_while_paused()
         pending = failed
-    return {role: (decision.order, decision.record_fields())
-            for role, decision in decisions.items()}
+    return {role: (decision.order, decision.record_fields()) for role, decision in decisions.items()}
 
 
 # ── Human seats ──────────────────────────────────────────────────────────────
@@ -339,35 +452,51 @@ def _order_request(team: dict, role: str, view: dict) -> dict:
             "last_order": history[-1]["order"] if history else None}
 
 
+def _week_closes(week: dict) -> bool:
+    """The instructor advanced, or (not paused) every order is in or the time is up."""
+    if week["advance"]:
+        return True
+    if state.get("pause"):
+        return False
+    return views.orders_received(week) >= len(week["requests"]) or views.order_seconds_left(week) <= 0
+
+
+def _countdown(week: dict) -> Optional[float]:
+    return None if state.get("pause") else views.order_seconds_left(week)
+
+
 async def _human_decisions(week: int, week_views: dict, seats: list) -> dict:
     """Open the week for the human seats, wait for their orders, close it again.
 
-    After HUMAN_ORDER_TIMEOUT_SECONDS a missing order is the seat's incoming order.
+    A missing order (the instructor advanced, or HUMAN_ORDER_TIMEOUT_SECONDS passed)
+    repeats the seat's last order, in week 1 the initial order slip, and is recorded
+    with auto_order=True.
     """
-    sid = current_session_id.get()
     requests = [_order_request(team, role, week_views[team["id"]][role]) for team, role in seats]
-    state["open_week"] = {"week": week, "requests": requests, "orders": {}}
-    event = human_orders_ready[sid] = asyncio.Event()
+    open_week = {"week": week, "requests": requests, "orders": {}, "advance": False,
+                 "deadline": time.time() + HUMAN_ORDER_TIMEOUT_SECONDS}
+    state["open_week"] = open_week
     save_state()
     await broadcast({"type": "order_request", "round": week,
                      "total_rounds": state["settings"]["rounds"], "requests": requests})
-    try:
-        await asyncio.wait_for(event.wait(), timeout=HUMAN_ORDER_TIMEOUT_SECONDS)
-    except asyncio.TimeoutError:
-        log.info("Week %s closed after the timeout in session %s", week, sid)
-    finally:
-        human_orders_ready.pop(sid, None)
-    submitted = state["open_week"]["orders"]
+    await broadcast_live()
+    await _wait_until(lambda: _week_closes(open_week), lambda: _countdown(open_week))
     state["open_week"] = None
 
     decisions: dict[str, dict] = {}
-    for team, role in seats:
-        order = submitted.get(team["id"], {}).get(role)
-        if order is None:
-            order = week_views[team["id"]][role]["incoming_order"]
-        decisions.setdefault(team["id"], {})[role] = (order, {
-            "reasoning": "", "controller": HUMAN, "ai_fallback": False, "ai_error": None})
+    for request in requests:
+        order = open_week["orders"].get(request["team_id"], {}).get(request["role"])
+        missing = order is None
+        if missing:
+            order = _missing_order(request)
+        decisions.setdefault(request["team_id"], {})[request["role"]] = (
+            order, _notes(HUMAN, auto_order=missing))
     return decisions
+
+
+def _missing_order(request: dict) -> int:
+    last = request["last_order"]
+    return last if last is not None else state["settings"]["initial_pipeline"]
 
 
 def open_week() -> Optional[int]:
@@ -390,19 +519,10 @@ async def submit_human_order(team_id: str, role: str, order: int) -> dict:
     """
     week = state["open_week"]
     week["orders"].setdefault(team_id, {})[role] = order
-    expected = len(week["requests"])
-    received = sum(len(roles) for roles in week["orders"].values())
+    counts = {"orders_received": views.orders_received(week),
+              "orders_expected": len(week["requests"])}
     save_state()
-
-    await broadcast({
-        "type": "order_submitted",
-        "orders_received": received,
-        "orders_expected": expected,
-    })
-
-    if received >= expected:
-        event = human_orders_ready.get(current_session_id.get())
-        if event:
-            event.set()
-
-    return {"orders_received": received, "orders_expected": expected}
+    await broadcast({"type": "order_submitted", **counts})
+    await broadcast_live()
+    wake()
+    return counts

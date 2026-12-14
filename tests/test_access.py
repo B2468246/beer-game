@@ -15,8 +15,8 @@ from support import (DUMMY_KEY, ROLES, as_instructor, as_player, create_session,
                      instructor_post, join_players, owner_tokens, player_post, player_secrets,
                      start, start_ai_game, submit_week, wait_for_state)
 
-INSTRUCTOR_ROUTES = ["/api/settings", "/api/start", "/api/begin", "/api/resume", "/api/restart",
-                     "/api/new-game", "/api/kick-all"]
+INSTRUCTOR_ROUTES = ["/api/settings", "/api/start", "/api/begin", "/api/pause", "/api/resume",
+                     "/api/advance", "/api/end", "/api/restart", "/api/new-game", "/api/kick-all"]
 XSS_NAME = "<img src=x onerror=alert(document.title)>"
 
 

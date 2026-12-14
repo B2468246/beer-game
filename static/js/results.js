@@ -4,15 +4,15 @@
 // ── Professor: Playing ─────────────────────────────────
 function initPlayingFromState(s) {
     APP.totalRounds = s.total_rounds;
-    if (s.teams_summary && s.teams_summary.length) {
-        renderLeaderboard(s.teams_summary);
-        updateRoundProgress(s.current_round);
-    }
+    renderLeaderboard(s.teams_summary || []);
+    updateRoundProgress(s.weeks_played);
     renderPause(s.pause);
+    renderLivePanel(s.live);
 }
 
 // Instructor: banner with the reason and a Resume button. Students: a short note.
 function renderPause(pause) {
+    APP.paused = !!pause;
     const banner = document.getElementById('pauseBanner');
     const note = document.getElementById('studentPauseNote');
     if (APP.isStudent) {
@@ -22,11 +22,94 @@ function renderPause(pause) {
     if (!banner) return;
     banner.style.display = pause ? '' : 'none';
     document.getElementById('pauseDetail').textContent = pause ? pause.detail : '';
+    document.getElementById('pauseBtn').style.display = pause ? 'none' : '';
+    document.getElementById('resumeBtn').style.display = pause ? '' : 'none';
+}
+
+async function pauseGame() {
+    const r = await api('/api/pause', {});
+    if (r.error) alert(r.error);
 }
 
 async function resumeGame() {
     const r = await api('/api/resume', {});
-    if (r && r.error) alert(r.error);
+    if (r.error) alert(r.error);
+}
+
+async function advanceWeek() {
+    const btn = document.getElementById('advanceBtn');
+    btn.disabled = true;
+    const r = await api('/api/advance', {});
+    if (r.error) { alert(r.error); btn.disabled = false; }
+}
+
+async function endGame() {
+    if (!confirm('End this game now? The weeks played so far become the result. This cannot be undone.')) return;
+    const r = await api('/api/end', {});
+    if (r.error) alert(r.error);
+}
+
+// ── Instructor: live panel ─────────────────────────────
+// Who has not ordered yet in the open week, and when the week closes on its own.
+let liveCountdown = { timer: null, deadline: null };
+
+function stopLiveCountdown() {
+    clearInterval(liveCountdown.timer);
+    liveCountdown = { timer: null, deadline: null };
+}
+
+function formatSeconds(seconds) {
+    const s = Math.max(0, Math.round(seconds));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function liveSummaryText(live) {
+    if (!live.open) {
+        return APP.playMode === 'ai' ? 'The AI agents are deciding.' : 'Preparing the next week.';
+    }
+    const counts = `${live.orders_received} of ${live.orders_expected} orders in.`;
+    if (live.advancing) return `${counts} Closing the week now.`;
+    if (APP.paused) return `${counts} The countdown is stopped while the game is paused.`;
+    const left = (liveCountdown.deadline - Date.now()) / 1000;
+    return `${counts} The week closes on its own in ${formatSeconds(left)}.`;
+}
+
+function seatStatusHtml(seat) {
+    if (seat.controller === 'ai') return '<span class="seat-status ai">AI agent</span>';
+    if (seat.order_status === 'waiting') return '<span class="seat-status waiting">waiting</span>';
+    if (seat.order_status === 'submitted') return '<span class="seat-status submitted">ordered</span>';
+    return '';
+}
+
+function renderLivePanel(live) {
+    const panel = document.getElementById('livePanel');
+    if (!panel || APP.isStudent) return;
+    stopLiveCountdown();
+    if (!live) { panel.style.display = 'none'; return; }
+    panel.style.display = '';
+    document.getElementById('liveTitle').textContent = live.week
+        ? `${weekLabel(live.week, APP.totalRounds)}` : 'Starting the game';
+    document.getElementById('advanceBtn').disabled = !live.open || live.advancing;
+    document.getElementById('advanceHint').style.display = APP.playMode === 'ai' ? 'none' : '';
+    document.getElementById('liveTeams').innerHTML = live.teams.map(team => {
+        const waiting = team.seats.filter(seat => seat.order_status === 'waiting').length;
+        return `<div class="live-team">
+            <div class="live-team-name"><span>${escapeHtml(team.name)}</span>
+                <span class="text-muted text-sm">${waiting ? `${waiting} waiting` : ''}</span></div>
+            ${team.seats.map(seat => `<div class="live-seat">
+                <span class="role-badge ${seat.role}">${seat.role}</span>
+                <span class="name">${escapeHtml(seat.player_name)}</span>
+                ${seatStatusHtml(seat)}
+            </div>`).join('')}
+        </div>`;
+    }).join('');
+
+    const summary = document.getElementById('liveSummary');
+    if (live.open && !APP.paused && !live.advancing && live.seconds_left != null) {
+        liveCountdown.deadline = Date.now() + live.seconds_left * 1000;
+        liveCountdown.timer = setInterval(() => { summary.textContent = liveSummaryText(live); }, 1000);
+    }
+    summary.textContent = liveSummaryText(live);
 }
 
 // Instructor: AI calls, tokens and estimated cost of this session, and what is left on
@@ -66,12 +149,18 @@ function handleRoundComplete(msg) {
     }
 }
 
-function updateRoundProgress(week) {
+// Instructor: a new game began (or play again): start from the server's state.
+function handleProfGameBegin() {
+    resyncInstructor();
+}
+
+// Instructor: how many weeks of the game are played.
+function updateRoundProgress(weeksPlayed) {
     const total = APP.totalRounds;
     const el = document.getElementById('roundProgress');
-    if (el) el.textContent = weekLabel(week, total);
+    if (el) el.textContent = `${weeksPlayed} of ${total} weeks played`;
     const bar = document.getElementById('roundBar');
-    if (bar) bar.style.width = total ? `${(week / total) * 100}%` : '0%';
+    if (bar) bar.style.width = total ? `${(weeksPlayed / total) * 100}%` : '0%';
 }
 
 function rankClass(i) {
@@ -173,9 +262,25 @@ function renderBullwhip(teams, containerId, cardId) {
     card.style.display = '';
 }
 
+// How the game ended, when it did not run to its last week.
+function gameEndText(result) {
+    const weeks = `${result.weeks_played} week${result.weeks_played === 1 ? '' : 's'}`;
+    if (result.game_error) return `${result.game_error} Weeks played: ${result.weeks_played}.`;
+    if (result.end !== 'ended') return '';
+    if (!result.weeks_played) return 'You ended this game before the first week was played.';
+    return `You ended this game after ${weeks}. The results cover those weeks.`;
+}
+
 // Instructor: the results of the finished game, from the game_finished message or
-// from /api/state after a reload (both carry teams, standings, prizes, game_num).
+// from /api/state after a reload (both carry teams, standings, prizes, game_num and
+// how the game ended).
 function renderProfResults(result) {
+    stopLiveCountdown();
+    const endText = gameEndText(result);
+    const note = document.getElementById('gameEndNote');
+    note.style.display = endText ? '' : 'none';
+    note.classList.toggle('pause-banner', !!result.game_error);
+    document.getElementById('gameEndText').textContent = endText;
     document.getElementById('profLeaderboardNote').textContent = `(game ${result.game_num})`;
     document.getElementById('finalLeaderboard').innerHTML = teamRankingHtml(result.teams);
     renderPrizes(result.prizes, 'profPrizes', 'profPrizesCard');
