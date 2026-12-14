@@ -222,23 +222,28 @@ def test_model_and_output_tokens_come_from_the_environment(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status, error_type, error_code, kind", [
-    (401, "authentication_error", None, "authentication"),
-    (402, "billing_error", None, "billing"),
-    (403, "permission_error", None, "permission"),
-    (429, "rate_limit_error", "enforced_spend_limit_reached", "spend_limit"),
-    (400, "invalid_request_error", None, "invalid_request"),
-    (404, "not_found_error", None, "invalid_request"),
+@pytest.mark.parametrize("status, error_type, error_code, kind, attempts", [
+    (401, "authentication_error", None, "authentication", 1),
+    (402, "billing_error", None, "billing", 1),
+    (403, "permission_error", None, "permission", 1),
+    # The SDK retries every 429 (unless the answer says x-should-retry: false), the
+    # spend-limit ones too.
+    (429, "rate_limit_error", "enforced_spend_limit_reached", "spend_limit", 4),
+    (400, "invalid_request_error", None, "invalid_request", 1),
+    (404, "not_found_error", None, "invalid_request", 1),
 ])
-async def test_fatal_errors_raise(fake_anthropic, status, error_type, error_code, kind):
+async def test_fatal_errors_raise(fake_anthropic, status, error_type, error_code, kind, attempts):
     fake_anthropic.responder = lambda body: api_error(status, error_type, error_code)
+    meter = UsageMeter()
 
     with pytest.raises(AgentUnavailableError) as raised:
-        await runtime().decide(seat(), SESSION)
+        await runtime(meter=meter).decide(seat(), SESSION)
 
     assert raised.value.kind == kind
     assert raised.value.pause_info()["reason"] == "ai_unavailable"
     assert raised.value.request_id == "req_test"
+    assert len(fake_anthropic.requests) == attempts
+    assert meter.session_report(SESSION)["calls"] == 0   # error answers are not billed
 
 
 @pytest.mark.asyncio

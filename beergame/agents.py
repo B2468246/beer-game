@@ -11,12 +11,13 @@ How the request stays valid (anthropic==2.20.0, default model claude-haiku-4-5-2
   that returns thinking blocks (set through BEERGAME_MODEL) still parses.
 - The answer {"reasoning": str, "order": int} comes through structured outputs
   (`output_config.format`); the order is clamped to 0..MAX_ORDER in code.
-- The SDK retries transient errors (429 without a spend-limit code, 5xx, 529, and
-  connection failures before the request left this server) with backoff. A timeout or
-  a connection lost after the request was sent is not retried (`no_retry_once_sent`,
-  SDK middleware): the API may bill that request, so a call sends at most one request
-  that may be billed. What still fails is sorted by status and error class, never by
-  message text:
+- The SDK retries error answers (408, 409, 429, 5xx, 529) and connection failures
+  before the request left this server, with backoff. It retries a spend-limit 429 too,
+  unless the answer says `x-should-retry: false`; none of these is billed, and the
+  game pauses once the retries are used up. A timeout or a connection lost after the
+  request was sent is not retried (`no_retry_once_sent`, SDK middleware): the API may
+  bill that request, so a call sends at most one request that may be billed. What
+  still fails is sorted by status and error class, never by message text:
   fatal (401, 402, 403, spend limit, other 4xx) -> AgentUnavailableError, which the
   game loop turns into a pause; anything else -> a fallback order for this call only.
   A 200 answer that is not a Message (a proxy's or block page, a gateway's own JSON;

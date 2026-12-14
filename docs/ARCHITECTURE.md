@@ -379,9 +379,11 @@ raising `PROMPT_VERSION` (v3 since the trucks' loads and the Factory's two figur
 
 ### Errors
 
-The SDK retries transient errors (3 retries with backoff): 429 without a spend-limit
-code, 5xx, 529, and connection failures before the request left this server (connect
-errors and timeouts, a full connection pool). A timeout or a connection lost after the
+The SDK retries transient errors (3 retries with backoff): error answers 408, 409,
+429, 5xx and 529, and connection failures before the request left this server (connect
+errors and timeouts, a full connection pool). It retries a spend-limit 429 too unless
+the answer carries `x-should-retry: false`, which only delays the pause below; none of
+these attempts is billed. A timeout or a connection lost after the
 request was sent (a read timeout, a dropped connection) may still be billed, so the SDK
 middleware `agents.no_retry_once_sent` raises it as `SentWithoutAnswer`, which the SDK
 does not retry: one call sends at most one request that may be billed, and that is the
