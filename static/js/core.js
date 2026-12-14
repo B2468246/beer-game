@@ -142,7 +142,9 @@ function guideFigures() {
         let text = `${help}.`;
         for (const [role, fields] of Object.entries(variants)) {
             const [, otherLabel, otherHelp] = fields[i];
-            if (otherLabel !== label) text += ` At the ${role}: ${otherLabel}, ${otherHelp.toLowerCase()}.`;
+            if (otherLabel !== label || otherHelp !== help) {
+                text += ` At the ${role}: ${otherLabel}, ${otherHelp.toLowerCase()}.`;
+            }
         }
         return [label, text];
     });
@@ -277,7 +279,9 @@ function weekLabel(week, total) {
 // history table: [key, label, explanation]. Keys are those of the server's seat view.
 function seatFields(role) {
     return [
-        ['incoming_shipment', 'Shipment received', 'Units that arrived from your supplier this week'],
+        role === 'Factory'
+            ? ['incoming_shipment', 'Shipment received', 'Units that arrived from your own production this week']
+            : ['incoming_shipment', 'Shipment received', 'Units that arrived from your supplier this week'],
         role === 'Retailer'
             ? ['incoming_order', 'Customer demand', 'What your customers asked for this week']
             : ['incoming_order', 'Incoming order', 'The order your customer placed with you'],

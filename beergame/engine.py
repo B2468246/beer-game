@@ -129,9 +129,10 @@ def seat_view(ts: dict, role: str, week: int, demands: dict, incoming: dict,
               settings: dict) -> dict:
     """What the seat of `role` sees when it decides this week's order (after step 2).
 
-    Humans and AI agents get exactly these numbers. `demands` is this week's incoming
-    order per role (customer demand for the Retailer) and `incoming` the shipment
-    received per role.
+    Humans and AI agents get these numbers. `demands` is this week's incoming order per
+    role (customer demand for the Retailer) and `incoming` the shipment received per
+    role. `in_transit_by_week` holds the loads of the trucks on the road to the seat,
+    the next week's first, as a student's board shows them.
     """
     rs = ts[role]
     in_transit = sum(rs["pipeline"])
@@ -144,6 +145,7 @@ def seat_view(ts: dict, role: str, week: int, demands: dict, incoming: dict,
         "on_hand": rs["inventory"],
         "backlog": rs["backlog"],
         "in_transit": in_transit,
+        "in_transit_by_week": list(rs["pipeline"]),
         "in_production": in_production,
         "on_order": rs["outstanding"],
         "inventory_position": (rs["inventory"] + in_transit + in_production

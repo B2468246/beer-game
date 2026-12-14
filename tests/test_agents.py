@@ -1,4 +1,4 @@
-"""The AI agent on its own: prompt v2, answer parsing, error handling, fake agent, metering."""
+"""The AI agent on its own: prompt v3, answer parsing, error handling, fake agent, metering."""
 
 import json
 
@@ -19,7 +19,7 @@ SESSION = "unit-test"
 def view(role="Wholesaler", week=6, incoming_order=8, **overrides):
     return {"week": week, "role": role, "incoming_order": incoming_order,
             "incoming_shipment": 4, "on_hand": 3, "backlog": 2, "in_transit": 9,
-            "in_production": 0, "on_order": 5, "inventory_position": 15,
+            "in_transit_by_week": [4, 5], "in_production": 0, "on_order": 5, "inventory_position": 15,
             "cost_so_far": 21.5, **overrides}
 
 
@@ -43,7 +43,7 @@ def message(text=None, stop_reason="end_turn", content=None):
         "usage": {"input_tokens": 10, "output_tokens": 5}})
 
 
-# ── Prompt v2 ────────────────────────────────────────────────────────────────
+# ── Prompt v3 ────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("role", ROLES)
 def test_prompt_states_the_three_week_delay(role):
@@ -127,10 +127,11 @@ def test_week_message_shows_the_supply_line():
     wholesaler = week_message(view("Wholesaler"), [])
     factory = week_message(view("Factory", in_transit=9, in_production=4, on_order=0), [])
 
-    assert "In transit to you: 9 units" in wholesaler
+    assert "In transit to you: 9 units (arriving next week: 4, in 2 weeks: 5)" in wholesaler
     assert "On order from the Distributor, not yet shipped: 5 units" in wholesaler
     assert "Inventory position (on hand + not yet received - backlog): 15 units" in wholesaler
-    assert "in production or in transit): 13 units" in factory
+    assert "In transit to you: 9 units\n" in factory
+    assert "In production: 4 units" in factory
     assert "On order" not in factory
 
 
@@ -211,7 +212,7 @@ def test_model_and_output_tokens_come_from_the_environment(monkeypatch):
 
     assert (ai.model, ai.max_output_tokens, ai.available) == ("claude-test-model", 300, False)
     assert ai.game_meta() == {"model": "claude-test-model", "agent_version": "v2",
-                              "prompt_version": "v2", "max_output_tokens": 300}
+                              "prompt_version": "v3", "max_output_tokens": 300}
 
 
 @pytest.mark.asyncio
@@ -283,7 +284,7 @@ async def test_fake_agent_orders_the_incoming_order_without_network(fake_anthrop
     assert ai.available
     assert [d.order for d in decisions] == [4, 8, 13]
     assert not any(d.ai_fallback for d in decisions)
-    assert "Fake agent" in decisions[0].reasoning
+    assert "Demo agent" in decisions[0].reasoning
     assert fake_anthropic.requests == []
     assert meter.session_report(SESSION) == {"calls": 3, "input_tokens": 0, "output_tokens": 0,
                                              "estimated_cost_usd": 0.0}

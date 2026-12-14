@@ -24,7 +24,7 @@ and the same week loop; they differ only in who decides each seat's order.
 | `beergame/store.py` | Sessions in memory, the session bound to the current request or game task, JSON files in `sessions/`. |
 | `beergame/engine.py` | Game mechanics for one team, week by week: `start_week`, `seat_view` (what a seat sees when it decides), `place_orders`, and the bullwhip ratio. No I/O. |
 | `beergame/game.py` | One week loop for every mode: each seat's order comes from its controller (human or AI); warm-up weeks, the instructor's controls (pause, resume, advance now, end), the loop's task per session, crash handling. |
-| `beergame/prompts.py` | Prompt v2 for the AI agents and the answer schema. |
+| `beergame/prompts.py` | Prompt v3 for the AI agents and the answer schema. |
 | `beergame/agents.py` | The Claude call per seat and week, error handling, the fake agent, `AgentRuntime`. |
 | `beergame/usage.py` | Metering of AI calls: tokens and estimated cost per session and per server process, reservations, capacity check. |
 | `beergame/access.py` | Who may do what: access code, owner tokens, player secrets, the sign-in rate limit, when the server key may be used. |
@@ -104,21 +104,26 @@ the same labels as the order form.
 `engine.seat_view` is the one view for humans and agents: the shipment received this
 week, the incoming order (customer demand for the Retailer, the downstream stage's
 order for the others), on hand, backlog, in transit, on order (Factory: in production),
-inventory position and cost so far. "On order" is what the supplier still owes
+inventory position and cost so far, plus `in_transit_by_week`, the loads of the trucks
+on the road to the seat (next week's first). A student sees those loads on the board;
+the agent's message lists them (not for the Factory, whose own road the board does not
+draw). The agent's message shows its last 5 weeks (`prompts.HISTORY_WEEKS`), a
+student's history table every week; that is the one difference. "On order" is what the supplier still owes
 (Sterman's supply line): each stage except the Factory starts with an order slip of
 one week's flow, which the supplier always ships in week 1, so on order equals the
 supplier's backlog toward the stage. Inventory position is on hand + in transit + on
 order − backlog. These figures are for display and decisions only; they never change
 shipments or costs (pinned in `tests/test_engine.py`). `tests/test_information.py`
 checks, for every seat and week, that the message an agent receives equals the one
-built from a human's order form in the same position.
+built from a human's order form in the same position, and `tests/test_parity.py` that
+every figure of the order form (`seatFields` in `static/js/core.js`) is in the message.
 
 ### What each browser receives
 
 `views.state_for(viewer)` builds `/api/state` for each viewer. The instructor gets the
 whole session. A student gets their own player, their own team, and during play only
-their teammates' shipments in transit (no stock, orders or costs of other seats, no
-other teams). After the game the student sees their team in full, the other teams'
+the trucks on their teammates' roads, without loads (`pipeline_detail` of `null`s; no
+stock, orders or costs of other seats, no other teams). After the game the student sees their team in full, the other teams'
 costs, the standings and the prizes. Students get only the settings in
 `views.STUDENT_SETTINGS`: no demand pattern, and the number of weeks only when
 `show_total_weeks` is on. Only the Retailer's records and order form carry customer
@@ -326,7 +331,7 @@ How the request stays valid with this SDK and model (decided from the Claude API
 - `max_tokens` is `BEERGAME_MAX_OUTPUT_TOKENS` (default 700); the prompt asks for at
   most about 120 words of reasoning.
 
-### Prompt v2
+### Prompt v3
 
 `beergame/prompts.py`. Role-specific system prompt: the chain, the role's customer and
 supplier, the week's steps, the 3-week delay (1 week until the supplier ships plus 2
@@ -335,9 +340,11 @@ in full, unlimited capacity), costs in $ with the backlog-to-holding ratio compu
 the settings, the team objective, and the game length only if the setting
 `show_total_weeks` is on. Student (or instructor) instructions go between
 `<instructions>` tags as data; without instructions the agent gets the default
-objective (minimize the total cost of the whole team). The weekly message has the same
-numbers a human sees in that seat and the last 5 weeks. Only the Retailer is told
-customer demand. Changing the text means raising `PROMPT_VERSION`.
+objective (minimize the total cost of the whole team). The weekly message has every
+figure of a human's order form in that seat (the Factory's in transit and in production
+apart), the loads of the trucks on the road to the seat (not for the Factory) and the
+last 5 weeks. Only the Retailer is told customer demand. Changing the text means
+raising `PROMPT_VERSION` (v3 since the trucks' loads and the Factory's two figures).
 
 ### Errors
 
@@ -363,7 +370,8 @@ crashes, the game ends, the weeks played are kept, and the instructor is told.
 ### Fake agent
 
 `BEERGAME_FAKE_AI=1` replaces Claude with a deterministic agent that orders the
-incoming order of the week and makes no network call. AI games then run without a key,
+incoming order of the week and makes no network call. Its reasoning reads "Demo agent:
+ordered the incoming order of N units." (students see it). AI games then run without a key,
 for tests and local demos. It is never on by default.
 
 ### Runtime, metering and records

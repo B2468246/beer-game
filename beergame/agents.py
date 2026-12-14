@@ -128,10 +128,11 @@ def fallback_decision(seat: Seat, kind: str) -> AgentDecision:
 
 
 def fake_decision(seat: Seat) -> AgentDecision:
-    """BEERGAME_FAKE_AI: a deterministic stand-in that orders what it received."""
+    """BEERGAME_FAKE_AI: a deterministic stand-in that orders what it received. Students
+    read the reasoning, so it names no server setting."""
     order = seat.view["incoming_order"]
-    return AgentDecision(order=order, reasoning=(
-        f"Fake agent (BEERGAME_FAKE_AI, no AI call): ordered the incoming order of {order} units."))
+    return AgentDecision(order=order,
+                         reasoning=f"Demo agent: ordered the incoming order of {order} units.")
 
 
 def decision_from_response(response: anthropic.types.Message, seat: Seat) -> AgentDecision:

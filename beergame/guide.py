@@ -134,8 +134,9 @@ def _information(settings: dict) -> dict:
         "Only the Retailer sees the customers' demand. Every other stage sees only the orders "
         "its own customer places.",
         "During the game you see the figures of your own stage only. The board also shows "
-        "the shipments on their way through your team's chain. Your teammates' figures and "
-        "the other teams' costs are shown after the game.",
+        "the trucks on their way through your team's chain, with their loads only on the "
+        "road to your own stage. Your teammates' figures and the other teams' costs are "
+        "shown after the game.",
         horizon_text(settings),
     ], figures=True)
 

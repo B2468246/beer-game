@@ -1,8 +1,9 @@
 """What each viewer may see: the instructor sees the whole session, a student only their part.
 
 A student gets their own team only. While a game runs, their teammates' seats show
-only the shipments on their way to them (the trucks on the board), with no demand,
-stock, orders or costs, so only the Retailer learns customer demand. When the game is
+only the trucks on their way to them on the board, without loads, demand, stock,
+orders or costs, so only the Retailer learns customer demand and a student knows no
+more than an AI agent in the same seat. When the game is
 over, the student sees the whole own team, every team's cost and the standings by
 player, but no other team's weekly rows. Students are told the number of weeks only if
 the setting show_total_weeks is on. In the Humans + AI agents mode with the setting
@@ -170,8 +171,9 @@ def _team_with(teams: list[dict], player_id: str) -> Optional[dict]:
 
 
 def _public_row(row: dict) -> dict:
-    """What a teammate sees of a seat's week during play: the trucks on the road."""
-    return {"round": row["round"], "pipeline_detail": row.get("pipeline_detail", [])}
+    """What a teammate sees of a seat's week during play: the trucks on the road, without
+    their loads (an AI agent is not told them either)."""
+    return {"round": row["round"], "pipeline_detail": [None] * len(row.get("pipeline_detail", []))}
 
 
 def own_records(records: dict, player_id: str, reveal: bool) -> dict:

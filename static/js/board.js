@@ -94,7 +94,8 @@ function animateTrucksIn() {
 // Cache pipeline data for truck rendering during animation
 let _cachedTruckData = null;
 
-// One truck at fraction `frac` of a road, carrying `units`, with an upright label.
+// One truck at fraction `frac` of a road, carrying `units`, with an upright label;
+// without a label when the load is not shown (null: a teammate's road during play).
 function drawTruck(trucksG, labelsG, path, frac, units) {
     const pathLen = path.getTotalLength();
     const clamped = Math.max(0.001, Math.min(0.999, frac));
@@ -118,6 +119,7 @@ function drawTruck(trucksG, labelsG, path, frac, units) {
     use.setAttribute('height', TRUCK_H);
     g.appendChild(use);
     trucksG.appendChild(g);
+    if (units == null) return;
 
     const label = document.createElementNS(SVG_NS, 'g');
     label.setAttribute('transform', `translate(${pt.x.toFixed(2)},${(pt.y - 38).toFixed(2)})`);
@@ -249,9 +251,9 @@ function infoCard(role, view, order, pos, active) {
     return fo;
 }
 
-// Trucks on the roads, from the latest weekly records. A teammate's row carries only
-// its shipments in transit; the customer truck appears only for the Retailer, who is
-// the only player who may see what customers receive.
+// Trucks on the roads, from the latest weekly records. During play a teammate's row
+// carries only its trucks, without loads; the customer truck appears only for the
+// Retailer, who is the only player who may see what customers receive.
 function animateBoardTrucks(roleData) {
     const last = role => { const rows = roleData[role] || []; return rows[rows.length - 1] || null; };
     _cachedTruckData = {

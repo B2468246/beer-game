@@ -115,6 +115,7 @@ def test_week_1_view_is_in_equilibrium(role):
     assert views[1][role] == {
         "week": 1, "role": role, "incoming_order": 4, "incoming_shipment": 4, "on_hand": 12,
         "backlog": 0, "in_transit": 4 if role == FACTORY else 8,
+        "in_transit_by_week": [4] if role == FACTORY else [4, 4],
         "in_production": 4 if role == FACTORY else 0, "on_order": 0,
         "inventory_position": 20, "cost_so_far": 6.0}
 

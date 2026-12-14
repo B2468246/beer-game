@@ -68,6 +68,11 @@ An English rebuild of the prototype so that instructors elsewhere can try it.
   game stay counted, error answers are not counted, a call past the limits is not sent,
   and removing all players does not reset the session's number of games. Games on an
   instructor's own key no longer use up the server's limits.
+- Prompt v3: the agent gets the loads of the trucks on the road to it, as a student's
+  board shows them, and the Factory agent gets in transit and in production apart. A
+  teammate's trucks show no loads to students during play. The Factory's order form
+  says its shipments come from its own production. The demo agent's reasoning no
+  longer names a server setting.
 - The CSV export neutralises cells that a spreadsheet would run as formulas (names,
   instructions, AI reasoning) and names its columns as the order form does.
 - Access hardening: wrong access codes from a shared classroom address no longer lock

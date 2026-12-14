@@ -173,11 +173,13 @@ environment variables on the service's settings pages instead.
 - **One call per AI seat and week.** Each call goes to Claude Haiku 4.5
   (`claude-haiku-4-5-20251001`) through the official `anthropic` Python SDK. The AI
   seats of a week decide in parallel.
-- **What an agent sees.** Exactly what a student in the same seat sees on the order
+- **What an agent sees.** Every figure a student in the same seat sees on the order
   form: the shipment received, the order received (end-customer demand for the
   Retailer only), stock on hand, backlog, beer in transit, beer on order (the
-  Factory: in production), the inventory position and the cost so far, plus its last
-  5 weeks. Its system prompt explains the chain, the steps of a week, the delays, the
+  Factory: in production), the inventory position and the cost so far. Like the
+  student's board, it also gets the loads of the trucks on the road to it, week by
+  week. It gets its last 5 weeks, while a student's history table shows every week.
+  Neither sees the loads on a teammate's road during the game. Its system prompt explains the chain, the steps of a week, the delays, the
   costs from the session's settings and the team objective. The agent learns the
   length of the game only if the setting "Tell players how many weeks a game lasts"
   is on.

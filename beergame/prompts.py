@@ -1,8 +1,10 @@
-"""Prompt v2 for the AI agents: the system prompt, the weekly message and the answer schema.
+"""Prompt v3 for the AI agents: the system prompt, the weekly message and the answer schema.
 
-The agent sees exactly what a human player in the same seat sees (engine.seat_view)
-plus its last weeks. Changing any text here changes agent behavior: raise
-PROMPT_VERSION so games played with different prompts are not pooled.
+The agent gets every figure of a human player's order form in the same seat
+(engine.seat_view), the loads of the trucks on the road to it, which the student sees
+on the board, and its last weeks (a student's history table shows all of them).
+Changing any text here changes agent behavior: raise PROMPT_VERSION so games played
+with different prompts are not pooled.
 """
 
 import re
@@ -10,7 +12,7 @@ import re
 from .config import (DEFAULT_OBJECTIVE, FACTORY, FACTORY_PRODUCTION_WEEKS, MAX_ORDER, RETAILER,
                      ROLES)
 
-PROMPT_VERSION = "v2"
+PROMPT_VERSION = "v3"
 
 HISTORY_WEEKS = 5
 
@@ -119,6 +121,12 @@ def system_prompt(role: str, settings: dict, instructions: str) -> str:
     ])
 
 
+def _arrivals(loads: list[int]) -> str:
+    """The trucks on the road, next week's first: "arriving next week: 4, in 2 weeks: 5"."""
+    weeks = ["arriving next week"] + [f"in {n} weeks" for n in range(2, len(loads) + 1)]
+    return ", ".join(f"{when}: {units}" for when, units in zip(weeks, loads))
+
+
 def week_message(view: dict, history: list[dict]) -> str:
     """The weekly message: the seat's view after shipping and its last weeks."""
     role = view["role"]
@@ -136,11 +144,15 @@ def week_message(view: dict, history: list[dict]) -> str:
         f"- Backlog: {view['backlog']} units",
     ]
     if is_factory:
-        lines.append("- Ordered production not yet received (in production or in transit): "
-                     f"{view['in_transit'] + view['in_production']} units")
-    else:
         lines += [
             f"- In transit to you: {view['in_transit']} units",
+            f"- In production: {view['in_production']} units (being brewed; they then "
+            "spend the shipping delay in transit)",
+        ]
+    else:
+        lines += [
+            f"- In transit to you: {view['in_transit']} units "
+            f"({_arrivals(view['in_transit_by_week'])})",
             f"- On order from the {_supplier(role)}, not yet shipped: {view['on_order']} units",
         ]
     lines += [
