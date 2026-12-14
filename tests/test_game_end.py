@@ -1,8 +1,9 @@
-"""Ending, replaying and ranking games (findings V3-01, V3-02, V2-02, V2-05, V3-03, V4-03).
+"""Ending, replaying and ranking games (findings V3-01, V3-02, V2-02, V2-05, V3-03, V4-03,
+R-V3-01a and R-V3-02a).
 
 A game ended before its first week counts nowhere; a refused Play again or Begin
-leaves the session as it was or back in the lobby; standings compare players by
-their teams' cost per week played and give tied players the same rank.
+leaves the session as it was or back in the lobby; standings compare each player's
+team with the other teams of the same game and give tied players the same rank.
 """
 
 import re
@@ -103,7 +104,7 @@ def test_the_design_screen_can_go_back_to_the_lobby_and_export():
     assert 'onclick="exportCsv()"' in design
 
 
-# ── V3-02: games without weeks, and standings per week ───────────────────────
+# ── V3-02: games without weeks, and standings against the average team ───────
 
 def test_a_game_ended_before_its_first_week_counts_nowhere(client):
     sid, team = human_game(client, rounds=1, total_games=2)
@@ -139,18 +140,42 @@ def standings_of(history: list[list[dict]]) -> list[dict]:
         return player_standings()
 
 
-def test_standings_compare_cost_per_week_and_tied_players_share_a_rank():
+def test_standings_compare_teams_within_each_game_and_tied_players_share_a_rank():
     standings = standings_of([
-        [team("A", ["p1", "p2"], 100.0, 10), team("B", ["p3"], 100.0, 10)],
-        [team("C", ["p1"], 10.0, 2), team("D", ["p4"], 30.0, 2)],
+        [team("A", ["p1", "p2"], 100.0, 10), team("B", ["p3"], 100.0, 10)],   # 1.0 each
+        [team("C", ["p1"], 10.0, 2), team("D", ["p4"], 30.0, 2)],             # 0.5, 1.5
         [team("E", ["p5"], 0.0, 0)],   # ended before its first week
     ])
 
-    assert [(p["player_id"], p["rank"]) for p in standings] == [
-        ("p1", 1), ("p2", 2), ("p3", 2), ("p4", 4)]
+    assert [(p["player_id"], p["relative_cost"], p["rank"]) for p in standings] == [
+        ("p1", 0.75, 1), ("p2", 1.0, 2), ("p3", 1.0, 2), ("p4", 1.5, 4)]
     p1 = standings[0]
     assert (p1["games"], p1["weeks"], p1["total_cost"]) == (2, 12, 110.0)
-    assert p1["cost_per_week"] == pytest.approx(9.17)
+    assert "cost_per_week" not in p1
+
+
+def test_a_short_game_does_not_put_its_players_first():
+    """R-V3-02a: weekly costs rise over a game, so a player who only played a game ended
+    after 2 weeks had the lowest cost per week. Teams are now compared within a game."""
+    standings = standings_of([
+        [team("A", ["a", "b"], 400.0, 10), team("B", ["c", "d"], 600.0, 10)],   # 0.8, 1.2
+        [team("C", ["a", "e"], 30.0, 2), team("D", ["b", "c"], 10.0, 2)],       # 1.5, 0.5
+    ])
+
+    assert [(p["player_id"], p["relative_cost"], p["rank"]) for p in standings] == [
+        ("b", 0.65, 1), ("c", 0.85, 2), ("a", 1.15, 3), ("d", 1.2, 4), ("e", 1.5, 5)]
+
+
+def test_equal_results_share_a_rank_and_a_lone_team_is_average():
+    standings = standings_of([
+        [team("A", ["p"], 1.0, 3), team("B", ["r"], 19.0, 3)],    # 0.1, 1.9
+        [team("C", ["p"], 2.0, 3), team("D", ["r"], 18.0, 3)],    # 0.2, 1.8
+        [team("E", ["q"], 1.5, 3), team("F", ["s"], 18.5, 3)],    # 0.15, 1.85
+        [team("G", ["t"], 0.0, 3)],                               # one team: average
+    ])
+
+    assert [(p["player_id"], p["relative_cost"], p["rank"]) for p in standings] == [
+        ("p", 0.15, 1), ("q", 0.15, 1), ("t", 1.0, 3), ("r", 1.85, 4), ("s", 1.85, 4)]
 
 
 def test_teammates_with_the_same_cost_share_a_rank(client):
@@ -163,6 +188,13 @@ def test_teammates_with_the_same_cost_share_a_rank(client):
 
 def test_the_page_ranks_equal_team_costs_alike():
     assert run_core_js("rankNumbers([10, 10, 12, 15, 15, 20])") == [1, 1, 3, 4, 4, 6]
+
+
+def test_the_page_shows_the_standings_against_the_average_team():
+    shown = run_core_js("[0.88, 1.05, 1.004, 1, 0.5, 2.3].map(relativeCostText)")
+
+    assert shown == ["12% below average", "5% above average", "average", "average",
+                     "50% below average", "130% above average"]
 
 
 # ── V2-02: the week shown after a game ended ─────────────────────────────────

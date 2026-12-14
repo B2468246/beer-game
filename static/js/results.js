@@ -227,8 +227,9 @@ function renderPrizes(prizes, containerId, cardId) {
         <div class="role-winners">${roleCards}</div>` : ''}`;
 }
 
-// Players ranked over all finished games by their teams' cost per week played, so
-// games of different length compare fairly. Shown from the second game on.
+// Players ranked over all finished games by their team's cost against the average team
+// of the same game, so games of different length compare fairly. The total team cost
+// is for information. Shown from the second game on.
 function renderStandings(standings, gameNum, containerId, cardId) {
     const card = document.getElementById(cardId);
     const body = document.getElementById(containerId);
@@ -236,10 +237,10 @@ function renderStandings(standings, gameNum, containerId, cardId) {
     if (!standings || !standings.length || gameNum < 2) { card.style.display = 'none'; return; }
     card.style.display = '';
     body.innerHTML = `<table class="data-table">
-        <thead><tr><th>Rank</th><th>Player</th><th>Games</th><th>Weeks</th><th>Total team cost</th><th>Team cost per week</th></tr></thead>
+        <thead><tr><th>Rank</th><th>Player</th><th>Team cost vs. average team</th><th>Games</th><th>Weeks</th><th>Total team cost</th></tr></thead>
         <tbody>${standings.map(p => `<tr${p.player_id === APP.playerId ? ' class="is-me"' : ''}>
-            <td>${p.rank}</td><td>${escapeHtml(p.name)}</td><td>${p.games}</td><td>${p.weeks}</td>
-            <td>${money(p.total_cost)}</td><td>${money(p.cost_per_week)}</td></tr>`).join('')}
+            <td>${p.rank}</td><td>${escapeHtml(p.name)}</td><td>${relativeCostText(p.relative_cost)}</td>
+            <td>${p.games}</td><td>${p.weeks}</td><td>${money(p.total_cost)}</td></tr>`).join('')}
         </tbody></table>`;
 }
 

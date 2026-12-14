@@ -1,9 +1,11 @@
 """Results: team ranking per game, standings across games by player, prizes, the archive.
 
 The Beer Game is scored by team: a team's cost is the sum of its four stages' costs,
-and the cheapest team wins the game. Across games, players are ranked by their teams'
-costs per week played, because teams can be formed again between games and a game
-can end early. A game ended before its first week counts nowhere.
+and the cheapest team wins the game. Across games, players are ranked by how their
+team did against the other teams of the same game (its cost divided by the average
+team cost of that game), because teams can be formed again between games, and games
+differ in length and weekly costs rise over a game, so costs of different games do
+not compare. A game ended before its first week counts nowhere.
 
 In the Humans + AI agents mode a seat without a player is an AI agent: its player_id
 is None and its player_name AI_SEAT_NAME. AI seats are not players, so they appear in
@@ -89,30 +91,45 @@ def completed_games() -> list[list[dict]]:
     return [summaries for summaries in games if summary_weeks(summaries)]
 
 
-def player_standings() -> list[dict]:
-    """Every player's team costs over the finished games, lowest cost per week first.
+def relative_team_costs(summaries: list[dict]) -> dict[str, float]:
+    """Each team's cost in one game divided by the average team cost of that game: 1.0
+    is average, below 1.0 cheaper. A game of one team (or of teams without cost) gives
+    1.0 to every team."""
+    average = sum(team["total_cost"] for team in summaries) / len(summaries)
+    return {team["id"]: team["total_cost"] / average if average > 0 else 1.0
+            for team in summaries}
 
-    A player's result in a game is their team's total cost. Dividing by the weeks played
-    keeps players comparable who played a different number of games (late joiners) or
-    games of different length (ended early). Equal costs share a rank (1, 1, 3).
+
+def player_standings() -> list[dict]:
+    """Every player over the finished games, the best result against the average team first.
+
+    In each game, a player's result is their team's cost relative to the average team of
+    that game (relative_team_costs), so every comparison is over the same weeks. Their
+    `relative_cost` is the mean of these over the games they played; lower is better,
+    and equal values (to 4 decimals) share a rank (1, 1, 3). The games, weeks and total
+    team cost are for information.
     """
     totals: dict[str, dict] = {}
     for summaries in completed_games():
         weeks = summary_weeks(summaries)
+        relative = relative_team_costs(summaries)
         for team in summaries:
             names = {r["player_id"]: r["player_name"] for r in team["roles"]}
             for pid in team["members"]:
                 entry = totals.setdefault(pid, {"player_id": pid, "name": names.get(pid, ""),
-                                                "games": 0, "weeks": 0, "total_cost": 0.0})
+                                                "games": 0, "weeks": 0, "total_cost": 0.0,
+                                                "relative_sum": 0.0})
                 entry["games"] += 1
                 entry["weeks"] += weeks
                 entry["total_cost"] += team["total_cost"]
-    standings = [{**entry, "total_cost": round(entry["total_cost"], 2),
-                  "cost_per_week": round(entry["total_cost"] / entry["weeks"], 2)}
-                 for entry in totals.values()]
-    standings.sort(key=lambda e: (e["cost_per_week"], e["name"].lower()))
+                entry["relative_sum"] += relative[team["id"]]
+    standings = [{"player_id": e["player_id"], "name": e["name"], "games": e["games"],
+                  "weeks": e["weeks"], "total_cost": round(e["total_cost"], 2),
+                  "relative_cost": round(e["relative_sum"] / e["games"], 4)}
+                 for e in totals.values()]
+    standings.sort(key=lambda e: (e["relative_cost"], e["name"].lower()))
     for i, entry in enumerate(standings):
-        tied = i and entry["cost_per_week"] == standings[i - 1]["cost_per_week"]
+        tied = i and entry["relative_cost"] == standings[i - 1]["relative_cost"]
         entry["rank"] = standings[i - 1]["rank"] if tied else i + 1
     return standings
 

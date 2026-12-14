@@ -78,10 +78,12 @@ An English rebuild of the prototype so that instructors elsewhere can try it.
   refusal comes at Play again, before the design phase, not at Begin); a begin refused
   after Start or Play again goes back to the lobby; the design screen has Back to lobby
   and Export CSV. A game ended before its first week counts nowhere (no archive, prizes,
-  standings or game limit). Standings rank by team cost per week played and give equal
-  costs the same rank. An ended game shows the last week played, the student's board
-  shows the order placed for the open week, and hidden AI seats no longer show through
-  the order counts. Warm-up weeks must be fewer than the weeks per game.
+  standings or game limit). Standings rank players by their team's cost against the
+  average team of the same game, shown as a percentage above or below average, so a
+  game ended early no longer puts its players first; equal results share a rank. An
+  ended game shows the last week played, the student's board shows the order placed
+  for the open week, and hidden AI seats no longer show through the order counts.
+  Warm-up weeks must be fewer than the weeks per game.
 - Prompt v3: the agent gets the loads of the trucks on the road to it, as a student's
   board shows them, and the Factory agent gets in transit and in production apart. A
   teammate's trucks show no loads to students during play. The Factory's order form

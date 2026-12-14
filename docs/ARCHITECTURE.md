@@ -216,11 +216,17 @@ AI roles and the short team, and a player with more than one role is told why.
 - **Bullwhip:** for each stage, the variance of its orders divided by the variance of
   customer demand over the game (population variances; `engine.bullwhip`). It is `null`
   ("n/a") when customer demand did not vary.
-- **Standings across games:** every finished game counts the team cost and the weeks
-  played for each player in it; players are ranked by their team cost per week played
-  (`results.player_standings`, field `cost_per_week`, with a shared `rank` for equal
-  costs), so they follow players even when teams are formed again, and a game ended
-  early weighs by its weeks. They are shown from the second game on.
+- **Standings across games:** in every finished game, each team's cost is divided by
+  the average team cost of that game (`results.relative_team_costs`; a game of one
+  team gives 1.0). A player's `relative_cost` is the mean of these values over the
+  games they played, and players are ranked by it, lowest first, with a shared `rank`
+  for values equal to 4 decimals (`results.player_standings`). Every comparison is
+  thus over the same weeks: weekly costs rise over a game, so cost per week would
+  favour players who only played a game ended early. The standings follow players
+  even when teams are formed again; `games`, `weeks` and `total_cost` are for
+  information. The page shows `relative_cost` as "12% below average", "5% above
+  average" or "average" (`relativeCostText` in `static/js/core.js`). They are shown
+  from the second game on.
 - **Games without weeks:** a game ended before its first week is not archived, gets no
   prizes, and counts neither in the standings nor against `total_games`.
 - **Prizes:** the winning team of the game; with the setting `individual_prizes` and at

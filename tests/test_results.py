@@ -53,7 +53,9 @@ def test_standings_follow_players_not_team_labels_across_reshuffles(client):
         assert (standings[pid]["games"], standings[pid]["total_cost"]) == (2, 2 * team_cost)
     for pid in later:
         assert (standings[pid]["games"], standings[pid]["total_cost"]) == (1, team_cost)
-    assert {s["cost_per_week"] for s in final["standings"]} == {team_cost}   # 1 week each
+    # Game 1 had one team and game 2 two teams with the same cost: all average.
+    assert {s["relative_cost"] for s in final["standings"]} == {1.0}
+    assert {s["rank"] for s in final["standings"]} == {1}
 
 
 def test_play_again_in_human_mode_begins_the_next_game_with_the_same_teams(client):
@@ -123,15 +125,16 @@ GAME_2 = [summary("team_1", {"c": "C", "e": "E"}, costs(5, 5, 5, 5)),         # 
           summary("team_2", {"a": "A", "d": "D"}, costs(50, 50, 50, 50))]     # 200
 
 
-def test_standings_rank_players_by_team_cost_per_week(hand_made_session):
+def test_standings_rank_players_by_team_cost_against_the_average_team(hand_made_session):
     with hand_made_session([GAME_1, GAME_2]):
         standings = player_standings()
 
-    # A: 40 + 200, B: 40, C: 120 + 20, D: 120 + 200, E: 20 (team costs, 10 weeks a game)
-    assert [(s["name"], s["games"], s["weeks"], s["total_cost"], s["cost_per_week"], s["rank"])
+    # Game 1: 40 and 120, average 80 -> 0.5 and 1.5. Game 2: 20 and 200, average 110
+    # -> 0.1818 and 1.8182. A player's result is the mean over their games.
+    assert [(s["name"], s["games"], s["weeks"], s["total_cost"], s["relative_cost"], s["rank"])
             for s in standings] == [
-        ("E", 1, 10, 20, 2, 1), ("B", 1, 10, 40, 4, 2), ("C", 2, 20, 140, 7, 3),
-        ("A", 2, 20, 240, 12, 4), ("D", 2, 20, 320, 16, 5)]
+        ("E", 1, 10, 20, 0.1818, 1), ("B", 1, 10, 40, 0.5, 2), ("C", 2, 20, 140, 0.8409, 3),
+        ("A", 2, 20, 240, 1.1591, 4), ("D", 2, 20, 320, 1.6591, 5)]
 
 
 def test_prizes_name_the_winning_team_and_no_individuals_by_default(hand_made_session):

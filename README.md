@@ -40,8 +40,10 @@ orders, and turn on individual prizes.
 
 **Results.** After each game: the teams ranked by total cost, the bullwhip ratio of
 each stage (the variance of its orders divided by the variance of customer demand
-over the game, "n/a" when demand did not vary), standings across games by player,
-week-by-week details and a CSV export of every game in the session.
+over the game, "n/a" when demand did not vary), standings across games by player
+(each player's team against the average team of the same game, for example "12% below
+average", so games of different length compare fairly), week-by-week details and a CSV
+export of every game in the session.
 
 ## Three play modes
 

@@ -288,6 +288,14 @@ function rankNumbers(sortedCosts) {
     return sortedCosts.map((cost, i) => sortedCosts.indexOf(cost) + 1);
 }
 
+// A team cost against the average team of the same games (1 is average), as the
+// standings show it: 0.88 -> "12% below average", 1.05 -> "5% above average".
+function relativeCostText(relative) {
+    const percent = Math.round((relative - 1) * 100);
+    if (percent === 0) return 'average';
+    return `${Math.abs(percent)}% ${percent < 0 ? 'below' : 'above'} average`;
+}
+
 // The figures a seat decides on, in the order form, on the board card and in the
 // history table: [key, label, explanation]. Keys are those of the server's seat view.
 function seatFields(role) {
