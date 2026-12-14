@@ -1,7 +1,16 @@
 // Canvas line and bar charts (no library).
 // Classic script: functions are global so inline onclick handlers can call them.
 
-// ═══ CHART DRAWING (pure Canvas, no library) ═══
+// Axis labels and lines: dark enough to read on white (contrast above 4.5:1).
+const AXIS_TEXT = '#5F6B76';
+const GRID_LINE = '#E3E6EA';
+
+// The smallest of 1, 2, 5, 10, 20, 50, ... that is at least raw (whole numbers only).
+function niceStep(raw) {
+    if (raw <= 1) return 1;
+    const power = 10 ** Math.floor(Math.log10(raw));
+    return [1, 2, 5, 10].map(f => f * power).find(step => step >= raw);
+}
 
 function drawLineChart(canvasId, datasets, maxRounds) {
     const canvas = document.getElementById(canvasId);
@@ -16,11 +25,13 @@ function drawLineChart(canvasId, datasets, maxRounds) {
     const pad = { top: 10, right: 15, bottom: 25, left: 40 };
     const cw = W - pad.left - pad.right, ch = H - pad.top - pad.bottom;
 
-    // Find y range
+    // Y range in whole steps of 1, 2 or 5 times a power of ten
     let yMin = 0, yMax = 1;
     datasets.forEach(ds => ds.data.forEach(v => { if (v > yMax) yMax = v; if (v < yMin) yMin = v; }));
-    yMax = Math.ceil(yMax * 1.15);
-    if (yMin < 0) yMin = Math.floor(yMin * 1.15);
+    yMax *= 1.1;
+    const yStep = niceStep((yMax - yMin) / 4);
+    yMax = Math.ceil(yMax / yStep) * yStep;
+    yMin = Math.floor(yMin / yStep) * yStep;
 
     const xScale = (i) => pad.left + (i / Math.max(maxRounds - 1, 1)) * cw;
     const yScale = (v) => pad.top + ch - ((v - yMin) / (yMax - yMin || 1)) * ch;
@@ -29,19 +40,17 @@ function drawLineChart(canvasId, datasets, maxRounds) {
     ctx.clearRect(0, 0, W, H);
 
     // Grid lines
-    ctx.strokeStyle = '#EEEEEE';
+    ctx.strokeStyle = GRID_LINE;
     ctx.lineWidth = 1;
-    const ySteps = 4;
-    for (let i = 0; i <= ySteps; i++) {
-        const yVal = yMin + (yMax - yMin) * i / ySteps;
+    for (let yVal = yMin; yVal <= yMax; yVal += yStep) {
         const y = yScale(yVal);
         ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(W - pad.right, y); ctx.stroke();
-        ctx.fillStyle = '#AAA'; ctx.font = '10px Arial'; ctx.textAlign = 'right';
-        ctx.fillText(Math.round(yVal), pad.left - 6, y + 3);
+        ctx.fillStyle = AXIS_TEXT; ctx.font = '11px sans-serif'; ctx.textAlign = 'right';
+        ctx.fillText(yVal, pad.left - 6, y + 3);
     }
 
     // X axis labels
-    ctx.fillStyle = '#AAA'; ctx.font = '10px Arial'; ctx.textAlign = 'center';
+    ctx.fillStyle = AXIS_TEXT; ctx.font = '11px sans-serif'; ctx.textAlign = 'center';
     const maxLabels = Math.min(maxRounds, 20);
     const step = Math.ceil(maxRounds / maxLabels);
     for (let i = 0; i < maxRounds; i += step) {
@@ -90,15 +99,15 @@ function renderCharts(roleData, role) {
     const label = document.getElementById('chartOrdersDemandLabel');
     if (label) label.textContent = role === 'Retailer' ? 'Customer demand' : 'Incoming order';
     drawLineChart('chartOrdersDemand', [
-        { data: rounds.map(r => r.order), color: '#E67E22' },
-        { data: rounds.map(r => r.demand), color: '#7F8C8D' },
+        { data: rounds.map(r => r.order), color: '#B85C00' },
+        { data: rounds.map(r => r.demand), color: '#5F6B76' },
     ], weeks);
     drawLineChart('chartInventory', [
-        { data: rounds.map(r => r.inventory), color: '#27AE60', fill: true },
-        { data: rounds.map(r => -r.backlog), color: '#E74C3C', fill: true },
+        { data: rounds.map(r => r.inventory), color: '#2E7D4F', fill: true },
+        { data: rounds.map(r => -r.backlog), color: '#B03A2E', fill: true },
     ], weeks);
     drawLineChart('chartCost', [
-        { data: rounds.map(r => r.cumulative_cost), color: '#E74C3C', fill: true },
+        { data: rounds.map(r => r.cumulative_cost), color: '#1D5A85', fill: true },
     ], weeks);
 }
 
@@ -122,20 +131,20 @@ function drawBullwhipChart(canvasId, ratios, colors) {
     ctx.clearRect(0, 0, W, H);
 
     // y axis
-    ctx.strokeStyle = '#EEE'; ctx.lineWidth = 1;
+    ctx.strokeStyle = GRID_LINE; ctx.lineWidth = 1;
     for (let i = 0; i <= 4; i++) {
         const yVal = (yMax * i) / 4;
         const y = pad.top + ch - (yVal / yMax) * ch;
         ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(W - pad.right, y); ctx.stroke();
-        ctx.fillStyle = '#888'; ctx.font = '11px Arial'; ctx.textAlign = 'right';
+        ctx.fillStyle = AXIS_TEXT; ctx.font = '11px sans-serif'; ctx.textAlign = 'right';
         ctx.fillText(yVal.toFixed(1), pad.left - 6, y + 4);
     }
     // reference line at 1.0 (orders vary as much as customer demand)
     const yOne = pad.top + ch - (1 / yMax) * ch;
-    ctx.strokeStyle = '#7F8C8D'; ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = AXIS_TEXT; ctx.setLineDash([4, 4]);
     ctx.beginPath(); ctx.moveTo(pad.left, yOne); ctx.lineTo(W - pad.right, yOne); ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = '#7F8C8D'; ctx.font = '10px Arial'; ctx.textAlign = 'left';
+    ctx.fillStyle = AXIS_TEXT; ctx.font = '11px sans-serif'; ctx.textAlign = 'left';
     ctx.fillText('1.0 (no amplification)', pad.left + 6, yOne - 3);
 
     const slot = cw / ROLES.length;
@@ -147,9 +156,9 @@ function drawBullwhipChart(canvasId, ratios, colors) {
         const y = pad.top + ch - h;
         ctx.fillStyle = colors[role];
         ctx.fillRect(x, y, barW, h);
-        ctx.fillStyle = '#2C3E50'; ctx.font = 'bold 12px Arial'; ctx.textAlign = 'center';
+        ctx.fillStyle = '#1E2A36'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'center';
         ctx.fillText(v == null ? 'n/a' : v.toFixed(2), x + barW / 2, y - 4);
-        ctx.fillStyle = '#7F8C8D'; ctx.font = '11px Arial';
+        ctx.fillStyle = AXIS_TEXT; ctx.font = '11px sans-serif';
         ctx.fillText(role, x + barW / 2, H - 10);
     });
 }

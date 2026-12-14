@@ -4,626 +4,26 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Beer Game</title>
-<link rel="stylesheet" href="/static/css/style.css?v=36">
+<link rel="stylesheet" href="/static/css/style.css?v=39">
 </head>
 <body>
 
-<!-- WebSocket reconnection banner -->
-<div id="wsReconnectBanner" role="status" style="display:none;position:fixed;top:0;left:0;right:0;z-index:99999;background:#E74C3C;color:white;text-align:center;padding:10px 16px;font-weight:700;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,0.3)">
-    <span id="wsReconnectText">Connection lost. Reconnecting...</span>
+<!-- Shown while the connection to the server is being restored -->
+<div id="wsReconnectBanner" class="reconnect-banner" role="status" style="display:none">
+    Connection lost. Reconnecting...
 </div>
 
-<!-- Animated gear backdrop — only shown on screen-setup (prof API key) and screen-join (student name). -->
-<div id="gearBackdrop" class="gear-backdrop" aria-hidden="true">
-<svg viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
-
-    <defs>
-        <!-- warm dotted paper background -->
-        <pattern id="gbPaper" x="0" y="0" width="38" height="38" patternUnits="userSpaceOnUse">
-            <rect width="38" height="38" fill="#FFF4DA"/>
-            <circle cx="19" cy="19" r="1.2" fill="#EBDDBA"/>
-        </pattern>
-
-        <!-- soft cloud shape -->
-        <g id="gbCloud">
-            <ellipse cx="0"   cy="0" rx="28" ry="18" fill="#FFFFFF" opacity="0.9"/>
-            <ellipse cx="-22" cy="6" rx="22" ry="14" fill="#FFFFFF" opacity="0.85"/>
-            <ellipse cx="24"  cy="6" rx="22" ry="14" fill="#FFFFFF" opacity="0.85"/>
-            <ellipse cx="-4"  cy="-10" rx="20" ry="13" fill="#FFFFFF" opacity="0.9"/>
-        </g>
-
-        <!-- the gear shape (12 teeth) -->
-        <g id="gbGear">
-            <g fill="currentColor">
-                <rect x="-7" y="-68" width="14" height="18" rx="2" transform="rotate(0)"/>
-                <rect x="-7" y="-68" width="14" height="18" rx="2" transform="rotate(30)"/>
-                <rect x="-7" y="-68" width="14" height="18" rx="2" transform="rotate(60)"/>
-                <rect x="-7" y="-68" width="14" height="18" rx="2" transform="rotate(90)"/>
-                <rect x="-7" y="-68" width="14" height="18" rx="2" transform="rotate(120)"/>
-                <rect x="-7" y="-68" width="14" height="18" rx="2" transform="rotate(150)"/>
-                <rect x="-7" y="-68" width="14" height="18" rx="2" transform="rotate(180)"/>
-                <rect x="-7" y="-68" width="14" height="18" rx="2" transform="rotate(210)"/>
-                <rect x="-7" y="-68" width="14" height="18" rx="2" transform="rotate(240)"/>
-                <rect x="-7" y="-68" width="14" height="18" rx="2" transform="rotate(270)"/>
-                <rect x="-7" y="-68" width="14" height="18" rx="2" transform="rotate(300)"/>
-                <rect x="-7" y="-68" width="14" height="18" rx="2" transform="rotate(330)"/>
-            </g>
-            <circle cx="0" cy="0" r="52" fill="currentColor"/>
-            <circle cx="0" cy="0" r="42" fill="none" stroke="rgba(0,0,0,0.18)" stroke-width="3"/>
-            <circle cx="0"   cy="-28" r="7" fill="rgba(0,0,0,0.35)"/>
-            <circle cx="24"  cy="14"  r="7" fill="rgba(0,0,0,0.35)"/>
-            <circle cx="-24" cy="14"  r="7" fill="rgba(0,0,0,0.35)"/>
-            <circle cx="0" cy="0" r="14" fill="rgba(255,255,255,0.9)" stroke="rgba(0,0,0,0.3)" stroke-width="2"/>
-            <circle cx="0" cy="0" r="4"  fill="rgba(0,0,0,0.55)"/>
-        </g>
-
-        <!-- hot-air balloon -->
-        <g id="gbBalloon">
-            <ellipse cx="0" cy="-40" rx="46" ry="54" fill="#EF5350"/>
-            <path d="M -46 -40 A 46 54 0 0 0 46 -40 L 46 -20 A 46 40 0 0 1 -46 -20 Z" fill="#FFCA28"/>
-            <path d="M -46 -20 A 46 40 0 0 0 46 -20 L 30 8 L -30 8 Z" fill="#42A5F5"/>
-            <line x1="-22" y1="8"  x2="-14" y2="42" stroke="#5D4037" stroke-width="2"/>
-            <line x1="22"  y1="8"  x2="14"  y2="42" stroke="#5D4037" stroke-width="2"/>
-            <rect x="-18" y="42" width="36" height="22" rx="3" fill="#8D6E63" stroke="#4E342E" stroke-width="2"/>
-            <rect x="-18" y="42" width="36" height="5" fill="#4E342E"/>
-        </g>
-
-        <!-- little rocket (slightly bigger than v2) -->
-        <g id="gbRocket">
-            <path d="M 0 -65 L 18 0 L 18 34 L -18 34 L -18 0 Z" fill="#F5F5F5" stroke="#37474F" stroke-width="2.5"/>
-            <path d="M 0 -65 L 18 0 L -18 0 Z" fill="#EF5350" stroke="#37474F" stroke-width="2.5"/>
-            <circle cx="0" cy="-16" r="8" fill="#90CAF9" stroke="#37474F" stroke-width="2.5"/>
-            <path d="M -18 14 L -34 40 L -18 34 Z" fill="#EF5350" stroke="#37474F" stroke-width="2.5"/>
-            <path d="M 18 14 L 34 40 L 18 34 Z" fill="#EF5350" stroke="#37474F" stroke-width="2.5"/>
-            <!-- flame (only shows when launching — made with animate on opacity) -->
-            <g>
-                <path d="M -13 34 Q 0 78 13 34 Z" fill="#FFB300">
-                    <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.94;0.95;1;1" dur="120s" repeatCount="indefinite"/>
-                </path>
-                <path d="M -8 34 Q 0 62 8 34 Z" fill="#FFEB3B">
-                    <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.94;0.95;1;1" dur="120s" repeatCount="indefinite"/>
-                </path>
-            </g>
-        </g>
-
-        <!-- tiny bird silhouette -->
-        <g id="gbBird">
-            <path d="M -14 0 Q -7 -10 0 0 Q 7 -10 14 0" fill="none" stroke="#37474F" stroke-width="3" stroke-linecap="round"/>
-        </g>
-
-        <!-- star sparkle -->
-        <g id="gbSparkle">
-            <path d="M 0 -10 L 2 -2 L 10 0 L 2 2 L 0 10 L -2 2 L -10 0 L -2 -2 Z" fill="#FFD54F"/>
-        </g>
-    </defs>
-
-    <rect width="1600" height="1000" fill="url(#gbPaper)"/>
-
-    <!-- lazy clouds (continuous, slow) -->
-    <g>
-        <animateTransform attributeName="transform" type="translate" from="-120 0" to="1720 0" dur="90s" repeatCount="indefinite"/>
-        <use href="#gbCloud" x="0" y="120"/>
-    </g>
-    <g>
-        <animateTransform attributeName="transform" type="translate" from="-200 0" to="1720 0" dur="130s" repeatCount="indefinite" begin="-40s"/>
-        <use href="#gbCloud" x="0" y="200" transform="scale(0.75)"/>
-    </g>
-    <g>
-        <animateTransform attributeName="transform" type="translate" from="-120 0" to="1720 0" dur="110s" repeatCount="indefinite" begin="-70s"/>
-        <use href="#gbCloud" x="0" y="80" transform="scale(1.1)"/>
-    </g>
-
-    <!-- ═══════════════════════════════════════════════
-         GEAR CLUSTER — 17 gears, alternating directions
-         ═══════════════════════════════════════════════ -->
-
-    <g transform="translate(210, 330)"><g>
-        <animateTransform attributeName="transform" type="rotate" from="0 0 0" to="360 0 0" dur="26s" repeatCount="indefinite"/>
-        <g transform="scale(2.3)"><use href="#gbGear" style="color:#E91E63"/></g>
-    </g></g>
-
-    <g transform="translate(475, 225)"><g>
-        <animateTransform attributeName="transform" type="rotate" from="360 0 0" to="0 0 0" dur="17s" repeatCount="indefinite"/>
-        <g transform="scale(1.35)"><use href="#gbGear" style="color:#FFB300"/></g>
-    </g></g>
-
-    <g transform="translate(630, 135)"><g>
-        <animateTransform attributeName="transform" type="rotate" from="0 0 0" to="360 0 0" dur="9s" repeatCount="indefinite"/>
-        <g transform="scale(0.82)"><use href="#gbGear" style="color:#43A047"/></g>
-    </g></g>
-
-    <g transform="translate(790, 260)"><g>
-        <animateTransform attributeName="transform" type="rotate" from="360 0 0" to="0 0 0" dur="15s" repeatCount="indefinite"/>
-        <g transform="scale(1.5)"><use href="#gbGear" style="color:#039BE5"/></g>
-    </g></g>
-
-    <g transform="translate(1040, 215)"><g>
-        <animateTransform attributeName="transform" type="rotate" from="0 0 0" to="360 0 0" dur="22s" repeatCount="indefinite"/>
-        <g transform="scale(1.18)"><use href="#gbGear" style="color:#8E24AA"/></g>
-    </g></g>
-
-    <g transform="translate(1230, 125)"><g>
-        <animateTransform attributeName="transform" type="rotate" from="360 0 0" to="0 0 0" dur="10s" repeatCount="indefinite"/>
-        <g transform="scale(0.72)"><use href="#gbGear" style="color:#F4511E"/></g>
-    </g></g>
-
-    <g transform="translate(1395, 340)"><g>
-        <animateTransform attributeName="transform" type="rotate" from="0 0 0" to="360 0 0" dur="24s" repeatCount="indefinite"/>
-        <g transform="scale(1.9)"><use href="#gbGear" style="color:#00ACC1"/></g>
-    </g></g>
-
-    <g transform="translate(150, 680)"><g>
-        <animateTransform attributeName="transform" type="rotate" from="360 0 0" to="0 0 0" dur="19s" repeatCount="indefinite"/>
-        <g transform="scale(1.28)"><use href="#gbGear" style="color:#7CB342"/></g>
-    </g></g>
-
-    <g transform="translate(340, 620)"><g>
-        <animateTransform attributeName="transform" type="rotate" from="0 0 0" to="360 0 0" dur="8s" repeatCount="indefinite"/>
-        <g transform="scale(0.7)"><use href="#gbGear" style="color:#FDD835"/></g>
-    </g></g>
-
-    <g transform="translate(530, 750)"><g>
-        <animateTransform attributeName="transform" type="rotate" from="360 0 0" to="0 0 0" dur="30s" repeatCount="indefinite"/>
-        <g transform="scale(2.0)"><use href="#gbGear" style="color:#3949AB"/></g>
-    </g></g>
-
-    <g transform="translate(760, 660)"><g>
-        <animateTransform attributeName="transform" type="rotate" from="0 0 0" to="360 0 0" dur="11s" repeatCount="indefinite"/>
-        <g transform="scale(0.92)"><use href="#gbGear" style="color:#E53935"/></g>
-    </g></g>
-
-    <g transform="translate(960, 780)"><g>
-        <animateTransform attributeName="transform" type="rotate" from="360 0 0" to="0 0 0" dur="20s" repeatCount="indefinite"/>
-        <g transform="scale(1.42)"><use href="#gbGear" style="color:#00897B"/></g>
-    </g></g>
-
-    <g transform="translate(1165, 700)"><g>
-        <animateTransform attributeName="transform" type="rotate" from="0 0 0" to="360 0 0" dur="7s" repeatCount="indefinite"/>
-        <g transform="scale(0.8)"><use href="#gbGear" style="color:#FB8C00"/></g>
-    </g></g>
-
-    <g transform="translate(1410, 800)"><g>
-        <animateTransform attributeName="transform" type="rotate" from="360 0 0" to="0 0 0" dur="32s" repeatCount="indefinite"/>
-        <g transform="scale(1.75)"><use href="#gbGear" style="color:#6D4C41"/></g>
-    </g></g>
-
-    <!-- three tiny helper gears -->
-    <g transform="translate(420, 480)"><g>
-        <animateTransform attributeName="transform" type="rotate" from="0 0 0" to="360 0 0" dur="6s" repeatCount="indefinite"/>
-        <g transform="scale(0.55)"><use href="#gbGear" style="color:#D81B60"/></g>
-    </g></g>
-    <g transform="translate(1100, 470)"><g>
-        <animateTransform attributeName="transform" type="rotate" from="360 0 0" to="0 0 0" dur="5.5s" repeatCount="indefinite"/>
-        <g transform="scale(0.5)"><use href="#gbGear" style="color:#1E88E5"/></g>
-    </g></g>
-    <g transform="translate(660, 430)"><g>
-        <animateTransform attributeName="transform" type="rotate" from="0 0 0" to="360 0 0" dur="6.5s" repeatCount="indefinite"/>
-        <g transform="scale(0.48)"><use href="#gbGear" style="color:#FFEB3B"/></g>
-    </g></g>
-
-    <!-- ═══════════════════════════════════════════════
-         PENDULUM CLOCK (swings forever)
-         ═══════════════════════════════════════════════ -->
-    <g transform="translate(90, 480)">
-        <rect x="-8" y="-10" width="16" height="16" rx="2" fill="#4E342E"/>
-        <g>
-            <animateTransform attributeName="transform" type="rotate"
-                values="35 0 0; -35 0 0; 35 0 0"
-                keyTimes="0; 0.5; 1"
-                calcMode="spline"
-                keySplines="0.4 0 0.6 1 ; 0.4 0 0.6 1"
-                dur="2.4s" repeatCount="indefinite"/>
-            <line x1="0" y1="0" x2="0" y2="220" stroke="#6D4C41" stroke-width="5"/>
-            <circle cx="0" cy="230" r="22" fill="#FFB300" stroke="#6D4C41" stroke-width="3"/>
-            <circle cx="0" cy="230" r="6"  fill="#6D4C41"/>
-        </g>
-    </g>
-
-    <!-- ═══════════════════════════════════════════════
-         CHIMNEY WITH STEAM PUFFS (continuous)
-         ═══════════════════════════════════════════════ -->
-    <g transform="translate(1280, 560)">
-        <!-- brick chimney -->
-        <rect x="-25" y="0"  width="50" height="110" fill="#C2185B" stroke="#880E4F" stroke-width="2"/>
-        <rect x="-30" y="-8" width="60" height="12"  fill="#880E4F"/>
-        <line x1="-25" y1="30" x2="25" y2="30" stroke="#880E4F" stroke-width="1.5"/>
-        <line x1="-25" y1="60" x2="25" y2="60" stroke="#880E4F" stroke-width="1.5"/>
-        <line x1="-25" y1="90" x2="25" y2="90" stroke="#880E4F" stroke-width="1.5"/>
-
-        <!-- three staggered steam puffs -->
-        <g>
-            <circle cx="0" cy="0" r="18" fill="#ECEFF1">
-                <animate attributeName="cy" values="-10; -140" dur="4s" repeatCount="indefinite"/>
-                <animate attributeName="r"  values="14; 34"  dur="4s" repeatCount="indefinite"/>
-                <animate attributeName="opacity" values="0.9; 0" dur="4s" repeatCount="indefinite"/>
-            </circle>
-        </g>
-        <g>
-            <circle cx="0" cy="0" r="18" fill="#ECEFF1">
-                <animate attributeName="cy" values="-10; -140" dur="4s" repeatCount="indefinite" begin="-1.3s"/>
-                <animate attributeName="r"  values="14; 34"  dur="4s" repeatCount="indefinite" begin="-1.3s"/>
-                <animate attributeName="opacity" values="0.9; 0" dur="4s" repeatCount="indefinite" begin="-1.3s"/>
-            </circle>
-        </g>
-        <g>
-            <circle cx="0" cy="0" r="18" fill="#ECEFF1">
-                <animate attributeName="cy" values="-10; -140" dur="4s" repeatCount="indefinite" begin="-2.6s"/>
-                <animate attributeName="r"  values="14; 34"  dur="4s" repeatCount="indefinite" begin="-2.6s"/>
-                <animate attributeName="opacity" values="0.9; 0" dur="4s" repeatCount="indefinite" begin="-2.6s"/>
-            </circle>
-        </g>
-    </g>
-
-    <!-- ═══════════════════════════════════════════════
-         BOUNCING BALL (continuous)
-         ═══════════════════════════════════════════════ -->
-    <g transform="translate(1100, 880)">
-        <g>
-            <animateTransform attributeName="transform" type="translate"
-                values="0 0 ; 0 -160 ; 0 0"
-                keyTimes="0; 0.5; 1"
-                calcMode="spline"
-                keySplines="0.3 0 0.3 1 ; 0.7 0 0.7 1"
-                dur="1.6s" repeatCount="indefinite"/>
-            <circle r="16" fill="#FF4081" stroke="#AD1457" stroke-width="2"/>
-            <circle cx="-5" cy="-5" r="4" fill="rgba(255,255,255,0.75)"/>
-        </g>
-    </g>
-
-    <!-- ═══════════════════════════════════════════════
-         FLOATING BUBBLES (continuous, rising & fading)
-         ═══════════════════════════════════════════════ -->
-    <g>
-        <circle cx="300" cy="920" r="8" fill="rgba(100,180,255,0.55)" stroke="rgba(0,100,200,0.5)" stroke-width="1.5">
-            <animate attributeName="cy" values="920; -40" dur="11s" repeatCount="indefinite"/>
-            <animate attributeName="opacity" values="0; 0.9; 0.9; 0" keyTimes="0; 0.1; 0.8; 1" dur="11s" repeatCount="indefinite"/>
-        </circle>
-    </g>
-    <g>
-        <circle cx="720" cy="920" r="10" fill="rgba(100,180,255,0.55)" stroke="rgba(0,100,200,0.5)" stroke-width="1.5">
-            <animate attributeName="cy" values="920; -40" dur="14s" repeatCount="indefinite" begin="-5s"/>
-            <animate attributeName="opacity" values="0; 0.9; 0.9; 0" keyTimes="0; 0.1; 0.8; 1" dur="14s" repeatCount="indefinite" begin="-5s"/>
-        </circle>
-    </g>
-    <g>
-        <circle cx="1320" cy="920" r="6" fill="rgba(100,180,255,0.55)" stroke="rgba(0,100,200,0.5)" stroke-width="1.5">
-            <animate attributeName="cy" values="920; -40" dur="9s" repeatCount="indefinite" begin="-3s"/>
-            <animate attributeName="opacity" values="0; 0.9; 0.9; 0" keyTimes="0; 0.1; 0.8; 1" dur="9s" repeatCount="indefinite" begin="-3s"/>
-        </circle>
-    </g>
-    <g>
-        <circle cx="1540" cy="920" r="12" fill="rgba(100,180,255,0.55)" stroke="rgba(0,100,200,0.5)" stroke-width="1.5">
-            <animate attributeName="cy" values="920; -40" dur="16s" repeatCount="indefinite" begin="-8s"/>
-            <animate attributeName="opacity" values="0; 0.9; 0.9; 0" keyTimes="0; 0.1; 0.8; 1" dur="16s" repeatCount="indefinite" begin="-8s"/>
-        </circle>
-    </g>
-
-    <!-- ═══════════════════════════════════════════════
-         EVENT EVERY 60 SECONDS — hot-air balloon glides
-         across the sky. Visible ~8s per minute.
-         ═══════════════════════════════════════════════ -->
-    <g>
-        <animateTransform attributeName="transform" type="translate"
-            values="-120 180 ; -120 180 ; 1720 130 ; 1720 130"
-            keyTimes="0; 0.05; 0.18; 1"
-            dur="60s" repeatCount="indefinite"/>
-        <g>
-            <!-- gentle up-down bob while flying -->
-            <animateTransform attributeName="transform" type="translate"
-                values="0 0; 0 -10; 0 0" dur="3s" repeatCount="indefinite" additive="sum"/>
-            <use href="#gbBalloon"/>
-        </g>
-    </g>
-
-    <!-- a few sparkles drifting behind the balloon (also 60s cycle) -->
-    <g>
-        <animateTransform attributeName="transform" type="translate"
-            values="-80 210 ; -80 210 ; 1700 160 ; 1700 160"
-            keyTimes="0; 0.06; 0.22; 1"
-            dur="60s" repeatCount="indefinite"/>
-        <use href="#gbSparkle">
-            <animateTransform attributeName="transform" type="rotate"
-                from="0 0 0" to="360 0 0" dur="4s" repeatCount="indefinite"/>
-        </use>
-    </g>
-
-    <!-- ═══════════════════════════════════════════════
-         EVENT EVERY 120 SECONDS — rocket launches from
-         the bottom-right platform. Visible ~6s of 120s.
-         ═══════════════════════════════════════════════ -->
-
-    <!-- launch pad (static, always visible) -->
-    <g transform="translate(1500, 900)">
-        <rect x="-60" y="-8" width="120" height="16" rx="3" fill="#455A64" stroke="#263238" stroke-width="2"/>
-        <rect x="-54" y="8"  width="14" height="26" fill="#263238"/>
-        <rect x="40"  y="8"  width="14" height="26" fill="#263238"/>
-        <line x1="-60" y1="-20" x2="-60" y2="-85" stroke="#263238" stroke-width="3"/>
-        <line x1="60"  y1="-20" x2="60"  y2="-85" stroke="#263238" stroke-width="3"/>
-        <line x1="-60" y1="-85" x2="60"  y2="-85" stroke="#263238" stroke-width="3"/>
-    </g>
-
-    <!-- T-MINUS countdown display beside the launch pad -->
-    <g transform="translate(1350, 870)">
-        <!-- digital display frame -->
-        <rect x="-72" y="-50" width="144" height="100" rx="12" fill="#1B1B1B" stroke="#37474F" stroke-width="3"/>
-        <rect x="-66" y="-44" width="132" height="86" rx="8" fill="#0D0D0D"/>
-        <!-- bolts in corners -->
-        <circle cx="-64" cy="-42" r="2.5" fill="#546E7A"/>
-        <circle cx="64"  cy="-42" r="2.5" fill="#546E7A"/>
-        <circle cx="-64" cy="42"  r="2.5" fill="#546E7A"/>
-        <circle cx="64"  cy="42"  r="2.5" fill="#546E7A"/>
-        <!-- T-MINUS label -->
-        <text x="0" y="-22" text-anchor="middle" font-size="12" fill="#FF7043" font-weight="bold" font-family="Arial" letter-spacing="2">T-MINUS</text>
-
-        <!-- Countdown: 121 slots (120..0), each ~0.9917s of the 120s cycle.
-             Rocket launches at keyTime 0.991736 when "0" appears. -->
-        <g font-weight="bold" font-family="ui-monospace, Menlo, monospace" text-anchor="middle">
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">120<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.000000;0.000000;0.008264;0.008264;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">119<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.008264;0.008264;0.016529;0.016529;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">118<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.016529;0.016529;0.024793;0.024793;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">117<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.024793;0.024793;0.033058;0.033058;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">116<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.033058;0.033058;0.041322;0.041322;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">115<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.041322;0.041322;0.049587;0.049587;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">114<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.049587;0.049587;0.057851;0.057851;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">113<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.057851;0.057851;0.066116;0.066116;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">112<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.066116;0.066116;0.074380;0.074380;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">111<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.074380;0.074380;0.082645;0.082645;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">110<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.082645;0.082645;0.090909;0.090909;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">109<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.090909;0.090909;0.099174;0.099174;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">108<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.099174;0.099174;0.107438;0.107438;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">107<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.107438;0.107438;0.115702;0.115702;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">106<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.115702;0.115702;0.123967;0.123967;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">105<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.123967;0.123967;0.132231;0.132231;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">104<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.132231;0.132231;0.140496;0.140496;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">103<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.140496;0.140496;0.148760;0.148760;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">102<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.148760;0.148760;0.157025;0.157025;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">101<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.157025;0.157025;0.165289;0.165289;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">100<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.165289;0.165289;0.173554;0.173554;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">99<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.173554;0.173554;0.181818;0.181818;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">98<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.181818;0.181818;0.190083;0.190083;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">97<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.190083;0.190083;0.198347;0.198347;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">96<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.198347;0.198347;0.206612;0.206612;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">95<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.206612;0.206612;0.214876;0.214876;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">94<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.214876;0.214876;0.223140;0.223140;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">93<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.223140;0.223140;0.231405;0.231405;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">92<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.231405;0.231405;0.239669;0.239669;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">91<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.239669;0.239669;0.247934;0.247934;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">90<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.247934;0.247934;0.256198;0.256198;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">89<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.256198;0.256198;0.264463;0.264463;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">88<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.264463;0.264463;0.272727;0.272727;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">87<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.272727;0.272727;0.280992;0.280992;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">86<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.280992;0.280992;0.289256;0.289256;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">85<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.289256;0.289256;0.297521;0.297521;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">84<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.297521;0.297521;0.305785;0.305785;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">83<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.305785;0.305785;0.314050;0.314050;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">82<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.314050;0.314050;0.322314;0.322314;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">81<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.322314;0.322314;0.330579;0.330579;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">80<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.330579;0.330579;0.338843;0.338843;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">79<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.338843;0.338843;0.347107;0.347107;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">78<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.347107;0.347107;0.355372;0.355372;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">77<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.355372;0.355372;0.363636;0.363636;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">76<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.363636;0.363636;0.371901;0.371901;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">75<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.371901;0.371901;0.380165;0.380165;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">74<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.380165;0.380165;0.388430;0.388430;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">73<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.388430;0.388430;0.396694;0.396694;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">72<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.396694;0.396694;0.404959;0.404959;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">71<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.404959;0.404959;0.413223;0.413223;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">70<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.413223;0.413223;0.421488;0.421488;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">69<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.421488;0.421488;0.429752;0.429752;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">68<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.429752;0.429752;0.438017;0.438017;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">67<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.438017;0.438017;0.446281;0.446281;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">66<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.446281;0.446281;0.454545;0.454545;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">65<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.454545;0.454545;0.462810;0.462810;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">64<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.462810;0.462810;0.471074;0.471074;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">63<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.471074;0.471074;0.479339;0.479339;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">62<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.479339;0.479339;0.487603;0.487603;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">61<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.487603;0.487603;0.495868;0.495868;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">60<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.495868;0.495868;0.504132;0.504132;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">59<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.504132;0.504132;0.512397;0.512397;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">58<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.512397;0.512397;0.520661;0.520661;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">57<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.520661;0.520661;0.528926;0.528926;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">56<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.528926;0.528926;0.537190;0.537190;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">55<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.537190;0.537190;0.545455;0.545455;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">54<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.545455;0.545455;0.553719;0.553719;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">53<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.553719;0.553719;0.561983;0.561983;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">52<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.561983;0.561983;0.570248;0.570248;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">51<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.570248;0.570248;0.578512;0.578512;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">50<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.578512;0.578512;0.586777;0.586777;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">49<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.586777;0.586777;0.595041;0.595041;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">48<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.595041;0.595041;0.603306;0.603306;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">47<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.603306;0.603306;0.611570;0.611570;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">46<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.611570;0.611570;0.619835;0.619835;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">45<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.619835;0.619835;0.628099;0.628099;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">44<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.628099;0.628099;0.636364;0.636364;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">43<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.636364;0.636364;0.644628;0.644628;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">42<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.644628;0.644628;0.652893;0.652893;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">41<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.652893;0.652893;0.661157;0.661157;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">40<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.661157;0.661157;0.669421;0.669421;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">39<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.669421;0.669421;0.677686;0.677686;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">38<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.677686;0.677686;0.685950;0.685950;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">37<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.685950;0.685950;0.694215;0.694215;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">36<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.694215;0.694215;0.702479;0.702479;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">35<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.702479;0.702479;0.710744;0.710744;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">34<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.710744;0.710744;0.719008;0.719008;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">33<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.719008;0.719008;0.727273;0.727273;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">32<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.727273;0.727273;0.735537;0.735537;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">31<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.735537;0.735537;0.743802;0.743802;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">30<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.743802;0.743802;0.752066;0.752066;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">29<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.752066;0.752066;0.760331;0.760331;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">28<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.760331;0.760331;0.768595;0.768595;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">27<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.768595;0.768595;0.776860;0.776860;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">26<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.776860;0.776860;0.785124;0.785124;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">25<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.785124;0.785124;0.793388;0.793388;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">24<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.793388;0.793388;0.801653;0.801653;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">23<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.801653;0.801653;0.809917;0.809917;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">22<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.809917;0.809917;0.818182;0.818182;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">21<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.818182;0.818182;0.826446;0.826446;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">20<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.826446;0.826446;0.834711;0.834711;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">19<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.834711;0.834711;0.842975;0.842975;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">18<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.842975;0.842975;0.851240;0.851240;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">17<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.851240;0.851240;0.859504;0.859504;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">16<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.859504;0.859504;0.867769;0.867769;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">15<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.867769;0.867769;0.876033;0.876033;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">14<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.876033;0.876033;0.884298;0.884298;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">13<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.884298;0.884298;0.892562;0.892562;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">12<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.892562;0.892562;0.900826;0.900826;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="32" fill="#FFB300" opacity="0">11<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.900826;0.900826;0.909091;0.909091;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="34" fill="#FF8F00" opacity="0">10<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.909091;0.909091;0.917355;0.917355;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="34" fill="#FF8F00" opacity="0">9<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.917355;0.917355;0.925620;0.925620;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="34" fill="#FF8F00" opacity="0">8<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.925620;0.925620;0.933884;0.933884;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="34" fill="#FF8F00" opacity="0">7<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.933884;0.933884;0.942149;0.942149;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="34" fill="#FF8F00" opacity="0">6<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.942149;0.942149;0.950413;0.950413;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="36" fill="#FF5252" opacity="0">5<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.950413;0.950413;0.958678;0.958678;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="36" fill="#FF5252" opacity="0">4<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.958678;0.958678;0.966942;0.966942;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="40" fill="#FF1744" opacity="0">3<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.966942;0.966942;0.975207;0.975207;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="40" fill="#FF1744" opacity="0">2<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.975207;0.975207;0.983471;0.983471;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="40" fill="#FF1744" opacity="0">1<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.983471;0.983471;0.991736;0.991736;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="22" font-size="40" fill="#FF1744" opacity="0">0<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.991736;0.991736;1.000000;1.000000;1" dur="120s" repeatCount="indefinite"/></text>
-            <text x="0" y="40" font-size="14" fill="#4CAF50" font-weight="bold" opacity="0">LIFT OFF<animate attributeName="opacity" values="0;0;1;1" keyTimes="0;0.994215;0.994215;1" dur="120s" repeatCount="indefinite"/></text>
-        </g>
-
-        <!-- blinking red status dot (always pulsing) -->
-        <circle cx="-58" cy="-32" r="3" fill="#E53935">
-            <animate attributeName="opacity" values="1;0.2;1" dur="1s" repeatCount="indefinite"/>
-        </circle>
-        <!-- scanning progress bar at the bottom of the display -->
-        <rect x="-56" y="34" width="112" height="3" fill="#263238"/>
-        <rect x="-56" y="34" width="0" height="3" fill="#4FC3F7">
-            <animate attributeName="width" values="0;112;0" dur="4s" repeatCount="indefinite"/>
-        </rect>
-    </g>
-
-    <!-- ═══════════════════════════════════════════════
-         DRAMATIC ROCKET LAUNCH
-         Launch moment = keyTime 0.991736 (when "0" appears)
-         ═══════════════════════════════════════════════ -->
-
-    <!-- Pre-ignition engine glow: subtle orange pulse at the rocket base
-         during the final seconds of the countdown (keyTime 0.975 onwards) -->
-    <g transform="translate(1500, 890)">
-        <circle r="22" fill="#FF6F00" opacity="0">
-            <animate attributeName="opacity"
-                values="0; 0; 0.3; 0.6; 0.3; 0.8; 0.2; 0.9; 0"
-                keyTimes="0; 0.975; 0.978; 0.982; 0.985; 0.988; 0.990; 0.9917; 1"
-                dur="120s" repeatCount="indefinite"/>
-            <animate attributeName="r"
-                values="10; 10; 14; 18; 16; 22; 28; 38; 50"
-                keyTimes="0; 0.975; 0.978; 0.982; 0.985; 0.988; 0.990; 0.9917; 1"
-                dur="120s" repeatCount="indefinite"/>
-        </circle>
-    </g>
-
-    <!-- The rocket (nested groups: outer does launch, inner does shake) -->
-    <g>
-        <!-- Outer group: main launch translate. Rocket sits, then blasts off with acceleration. -->
-        <animateTransform attributeName="transform" type="translate"
-            values="1500 855 ; 1500 855 ; 1500 850 ; 1500 820 ; 1500 600 ; 1500 150 ; 1500 -400"
-            keyTimes="0; 0.991736; 0.9925; 0.9935; 0.995; 0.998; 1"
-            calcMode="spline"
-            keySplines="0 0 1 1 ; 0.2 0 0.9 1 ; 0.2 0 0.8 1 ; 0.3 0 0.8 1 ; 0.4 0 0.9 1 ; 0.5 0 1 1"
-            dur="120s" repeatCount="indefinite"/>
-        <g>
-            <!-- Inner group: pre-launch vibration shake (only visible right before launch) -->
-            <animateTransform attributeName="transform" type="translate"
-                values="0 0 ; 0 0 ; 1.5 0 ; -1.5 0 ; 1.5 0 ; -1.5 0 ; 2 0 ; -2 0 ; 2 0 ; -2 0 ; 2.5 0 ; -2.5 0 ; 0 0 ; 0 0"
-                keyTimes="0; 0.975; 0.9775; 0.9800; 0.9825; 0.9850; 0.9875; 0.9895; 0.9905; 0.9910; 0.9913; 0.9915; 0.991736; 1"
-                dur="120s" repeatCount="indefinite"/>
-            <use href="#gbRocket"/>
-        </g>
-    </g>
-
-    <!-- Massive smoke cloud billowing outward at launch (multiple puffs) -->
-    <g transform="translate(1500, 920)">
-        <circle r="6" fill="#ECEFF1" opacity="0">
-            <animate attributeName="r" values="6;6;100" keyTimes="0;0.991736;1" dur="120s" repeatCount="indefinite"/>
-            <animate attributeName="opacity" values="0;0;1;0" keyTimes="0;0.990;0.991736;1" dur="120s" repeatCount="indefinite"/>
-        </circle>
-    </g>
-    <g transform="translate(1430, 925)">
-        <circle r="6" fill="#CFD8DC" opacity="0">
-            <animate attributeName="cx" values="0;0;-80" keyTimes="0;0.991736;1" dur="120s" repeatCount="indefinite"/>
-            <animate attributeName="r" values="6;6;70" keyTimes="0;0.991736;1" dur="120s" repeatCount="indefinite"/>
-            <animate attributeName="opacity" values="0;0;0.95;0" keyTimes="0;0.990;0.991736;1" dur="120s" repeatCount="indefinite"/>
-        </circle>
-    </g>
-    <g transform="translate(1570, 925)">
-        <circle r="6" fill="#CFD8DC" opacity="0">
-            <animate attributeName="cx" values="0;0;80" keyTimes="0;0.991736;1" dur="120s" repeatCount="indefinite"/>
-            <animate attributeName="r" values="6;6;72" keyTimes="0;0.991736;1" dur="120s" repeatCount="indefinite"/>
-            <animate attributeName="opacity" values="0;0;0.95;0" keyTimes="0;0.990;0.991736;1" dur="120s" repeatCount="indefinite"/>
-        </circle>
-    </g>
-    <g transform="translate(1470, 935)">
-        <circle r="6" fill="#B0BEC5" opacity="0">
-            <animate attributeName="r" values="6;6;55" keyTimes="0;0.991736;1" dur="120s" repeatCount="indefinite"/>
-            <animate attributeName="opacity" values="0;0;0.9;0" keyTimes="0;0.9905;0.991736;1" dur="120s" repeatCount="indefinite"/>
-        </circle>
-    </g>
-    <g transform="translate(1530, 935)">
-        <circle r="6" fill="#B0BEC5" opacity="0">
-            <animate attributeName="r" values="6;6;58" keyTimes="0;0.991736;1" dur="120s" repeatCount="indefinite"/>
-            <animate attributeName="opacity" values="0;0;0.9;0" keyTimes="0;0.9905;0.991736;1" dur="120s" repeatCount="indefinite"/>
-        </circle>
-    </g>
-
-    <!-- Shockwave ring expanding outward from launch point -->
-    <g transform="translate(1500, 910)">
-        <circle cx="0" cy="0" r="10" fill="none" stroke="#FFEB3B" stroke-width="4" opacity="0">
-            <animate attributeName="r" values="10;10;220" keyTimes="0;0.991736;1" dur="120s" repeatCount="indefinite"/>
-            <animate attributeName="stroke-width" values="4;4;1" keyTimes="0;0.991736;1" dur="120s" repeatCount="indefinite"/>
-            <animate attributeName="opacity" values="0;0;0.9;0" keyTimes="0;0.991736;0.992;1" dur="120s" repeatCount="indefinite"/>
-        </circle>
-    </g>
-    <g transform="translate(1500, 910)">
-        <circle cx="0" cy="0" r="10" fill="none" stroke="#FF6F00" stroke-width="3" opacity="0">
-            <animate attributeName="r" values="10;10;180" keyTimes="0;0.992;1" dur="120s" repeatCount="indefinite"/>
-            <animate attributeName="opacity" values="0;0;0.7;0" keyTimes="0;0.992;0.9925;1" dur="120s" repeatCount="indefinite"/>
-        </circle>
-    </g>
-
-    <!-- Bright flash at launch moment -->
-    <circle cx="1500" cy="900" r="0" fill="#FFFFFF" opacity="0">
-        <animate attributeName="r" values="0;0;90;0" keyTimes="0;0.991;0.992;0.994" dur="120s" repeatCount="indefinite"/>
-        <animate attributeName="opacity" values="0;0;1;0" keyTimes="0;0.991;0.9917;0.994" dur="120s" repeatCount="indefinite"/>
-    </circle>
-
-    <!-- Exhaust trail particles streaming behind rising rocket -->
-    <g>
-        <circle cx="1500" cy="900" r="0" fill="#FF7043" opacity="0">
-            <animate attributeName="cy" values="900;900;750" keyTimes="0;0.9935;1" dur="120s" repeatCount="indefinite"/>
-            <animate attributeName="r" values="0;0;14;22" keyTimes="0;0.9925;0.9935;1" dur="120s" repeatCount="indefinite"/>
-            <animate attributeName="opacity" values="0;0;0.8;0" keyTimes="0;0.9925;0.9935;1" dur="120s" repeatCount="indefinite"/>
-        </circle>
-        <circle cx="1500" cy="900" r="0" fill="#FFB300" opacity="0">
-            <animate attributeName="cy" values="900;900;500" keyTimes="0;0.995;1" dur="120s" repeatCount="indefinite"/>
-            <animate attributeName="r" values="0;0;18;28" keyTimes="0;0.994;0.995;1" dur="120s" repeatCount="indefinite"/>
-            <animate attributeName="opacity" values="0;0;0.75;0" keyTimes="0;0.994;0.995;1" dur="120s" repeatCount="indefinite"/>
-        </circle>
-    </g>
-
-    <!-- flock of birds flying by (small, continuous, 40s cycle, fills gaps) -->
-    <g>
-        <animateTransform attributeName="transform" type="translate"
-            values="-80 80; 1700 60" dur="40s" repeatCount="indefinite"/>
-        <use href="#gbBird" x="0" y="0"/>
-        <use href="#gbBird" x="30" y="12"/>
-        <use href="#gbBird" x="60" y="4"/>
-    </g>
-
-</svg>
-</div>
-
-<!-- Cold-start loading overlay -->
-<div id="bootOverlay" class="boot-overlay">
+<!-- Shown while the server wakes up -->
+<div id="bootOverlay" class="boot-overlay" role="status">
     <div class="boot-card">
-        <div class="boot-spinner"></div>
-        <h2>Connecting to Server…</h2>
-        <p class="text-muted">The server may take up to a minute to wake up on first visit.</p>
+        <div class="spinner" aria-hidden="true"></div>
+        <h2>Connecting to the server</h2>
+        <p class="text-muted">The server may take up to a minute to wake up on the first visit.</p>
     </div>
 </div>
 
 <!-- ════════════════════════════════════════════════════════════
-     PROFESSOR SCREENS
+     INSTRUCTOR SCREENS
      ════════════════════════════════════════════════════════════ -->
 
 <!-- Session bar: shown on every instructor screen of an open session -->
@@ -634,9 +34,9 @@
     </div>
 </div>
 
-<!-- Sign-in Screen (instructor) -->
+<!-- Sign-in -->
 <div class="screen" id="screen-setup">
-    <div class="card" style="max-width:500px;margin:40px auto">
+    <div class="card narrow">
         <h2>Instructor sign-in</h2>
         <div class="form-group" id="accessCodeGroup">
             <label for="accessCodeInput">Access code</label>
@@ -649,31 +49,31 @@
             <div class="hint">Used only for the sessions you open in this tab. The server keeps it in memory and never saves it. Leave it empty to play the human mode.</div>
         </div>
         <p class="hint mb-12" id="signInAiNote"></p>
-        <p class="mb-12" id="signInError" role="alert" style="color:var(--accent-dark)"></p>
-        <button class="btn btn-primary btn-lg" style="width:100%" onclick="submitSignIn()">Continue</button>
+        <p class="error-text mb-12" id="signInError" role="alert"></p>
+        <button class="btn btn-primary btn-lg btn-block" onclick="submitSignIn()">Continue</button>
     </div>
 </div>
 
-<!-- Sessions Browser (professor) -->
+<!-- Sessions list -->
 <div class="screen" id="screen-prof-sessions">
-    <div class="card" style="max-width:820px;margin:30px auto">
-        <div class="flex justify-between items-center">
-            <h2>Your Sessions</h2>
-            <button class="btn btn-primary" onclick="openCreateSessionDialog()">+ New Session</button>
+    <div class="card medium">
+        <div class="card-head">
+            <h2>Your sessions</h2>
+            <button class="btn btn-primary" onclick="openCreateSessionDialog()">New session</button>
         </div>
-        <p class="text-muted text-sm mt-8">Pick an existing session to resume — or start a new one. Right-click a session to delete it.</p>
+        <p class="text-muted text-sm">Open a session to continue it, or create a new one. The menu button of a session can delete it.</p>
         <div id="sessionsList" class="mt-16"></div>
-        <div class="empty-state" id="noSessionsMsg" style="display:none">No sessions yet. Click <strong>+ New Session</strong> to get started.</div>
+        <div class="empty-state" id="noSessionsMsg" style="display:none">No sessions yet. Create one with New session.</div>
     </div>
 </div>
 
-<!-- Create-Session Dialog (inline modal) -->
+<!-- New session dialog -->
 <div class="modal-backdrop" id="createSessionModal" style="display:none">
-    <div class="modal-card">
-        <h2>New Session</h2>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="createSessionTitle">
+        <h2 id="createSessionTitle">New session</h2>
         <div class="form-group">
-            <label>Session name</label>
-            <input type="text" id="newSessionName" placeholder="e.g. Class A — Monday 10:00" onkeydown="if(event.key==='Enter')confirmCreateSession()">
+            <label for="newSessionName">Session name</label>
+            <input type="text" id="newSessionName" maxlength="40" placeholder="e.g. Section A, Monday 10:00" onkeydown="if(event.key==='Enter')confirmCreateSession(); if(event.key==='Escape')closeCreateSessionDialog()">
             <div class="hint">Helps you tell classes apart later.</div>
         </div>
         <div class="flex gap-12">
@@ -683,52 +83,53 @@
     </div>
 </div>
 
-<!-- Session-context menu (right-click) -->
-<div id="sessionCtxMenu" class="ctx-menu" style="display:none">
-    <div class="ctx-item" onclick="ctxOpenSession()">Open</div>
-    <div class="ctx-item" onclick="ctxRenameSession()">Rename…</div>
-    <div class="ctx-item ctx-danger" onclick="ctxDeleteSession()">Delete</div>
+<!-- Menu of one session in the list -->
+<div id="sessionCtxMenu" class="ctx-menu" role="menu" style="display:none">
+    <button class="ctx-item" role="menuitem" onclick="ctxOpenSession()">Open</button>
+    <button class="ctx-item ctx-danger" role="menuitem" onclick="ctxDeleteSession()">Delete</button>
 </div>
 
-<!-- Unknown-Session screen (student or prof) -->
+<!-- A session that no longer exists (student or instructor) -->
 <div class="screen" id="screen-session-gone">
-    <div class="card" style="max-width:480px;margin:60px auto;text-align:center">
+    <div class="card narrow text-center">
         <h2>Session not available</h2>
-        <p class="text-muted mt-12" id="sessionGoneMsg">
-            This session no longer exists or was deleted by the instructor.
-        </p>
+        <p class="text-muted mt-12" id="sessionGoneMsg">This session no longer exists or was deleted by the instructor.</p>
         <button class="btn btn-primary mt-20" onclick="leaveGoneScreen()">OK</button>
     </div>
 </div>
 
-<!-- Finished-Session Overview (professor) -->
+<!-- Week-by-week details of the current game (instructor) -->
 <div class="screen" id="screen-prof-overview">
     <div class="card">
-        <div class="flex justify-between items-center">
-            <h2 id="overviewTitle">Session Overview</h2>
+        <div class="card-head">
+            <h2 id="overviewTitle">Week by week</h2>
             <button class="btn btn-outline btn-sm" onclick="backToResults()">&larr; Results</button>
         </div>
-        <p class="text-muted text-sm mt-8">Open a team to see every week, every order and, for AI seats, the reasoning.</p>
+        <p class="text-muted text-sm" id="overviewHint"></p>
         <div id="overviewBody" class="mt-16"></div>
     </div>
 </div>
 
-<!-- Lobby Screen (professor) -->
+<!-- Lobby (instructor) -->
 <div class="screen" id="screen-lobby">
     <div class="two-col">
         <div>
             <div class="card">
-                <h2>Join Link</h2>
+                <h2>Join link</h2>
                 <div class="join-link-box">
                     <div class="url" id="joinUrl"></div>
-                    <div class="copy-hint">Share this link with your students</div>
+                    <div class="hint mt-4">Share this link with your students.</div>
+                    <p class="hint mt-4 warn-text" id="joinLinkLocalNote" style="display:none">This address works only on this computer. For students on other devices, open the app through this computer's network address, which the server prints when it starts.</p>
                 </div>
-                <button class="btn btn-outline btn-sm mt-8" onclick="copyJoinLink()">Copy Link</button>
+                <div class="flex gap-12 wrap">
+                    <button class="btn btn-outline btn-sm" id="copyJoinBtn" onclick="copyJoinLink()">Copy link</button>
+                    <button class="btn btn-outline btn-sm" onclick="previewGuide()">Preview the student guide</button>
+                </div>
             </div>
             <div class="card">
-                <div class="flex justify-between items-center">
+                <div class="card-head">
                     <h2>Players <span class="text-muted text-sm" id="playerCountLobby">(0)</span></h2>
-                    <button class="btn btn-accent btn-sm" onclick="kickAllPlayers()">Kick All</button>
+                    <button class="btn btn-danger-outline btn-sm" onclick="kickAllPlayers()">Remove all players</button>
                 </div>
                 <div class="player-list" id="playerList"></div>
                 <div class="empty-state" id="noPlayersMsg">Waiting for students to join...</div>
@@ -737,9 +138,9 @@
         </div>
         <div>
             <div class="card">
-                <h2>Game Settings</h2>
+                <h2>Game settings</h2>
                 <div class="form-group mb-20">
-                    <label id="playModeLabel" style="font-weight:700;font-size:16px">Play Mode</label>
+                    <div class="group-label" id="playModeLabel">Play mode</div>
                     <div class="mode-options" role="group" aria-labelledby="playModeLabel">
                         <button id="mode-human" class="mode-option" aria-pressed="false" onclick="setPlayMode('human')">
                             <span class="mode-name">Humans</span>
@@ -770,7 +171,7 @@
                             <label class="checkbox-label"><input type="checkbox" id="set-show_ai_roles" onchange="updateSetting('show_ai_roles', this.checked)"> Tell players which roles are AI agents</label>
                             <div class="hint">If off, players see only the role names of their teammates while they play. The results show who played each role.</div>
                         </div>
-                        <div class="form-group" style="margin-bottom:0">
+                        <div class="form-group mb-0">
                             <label for="set-ai_instructions">Instructions for the AI agents</label>
                             <textarea id="set-ai_instructions" rows="3" onchange="updateSetting('ai_instructions', this.value)"></textarea>
                             <div class="hint">Every AI agent gets these instructions. If the field is empty, the agents aim for the lowest total cost of the team.</div>
@@ -800,7 +201,7 @@
                         <div class="hint">An order arrives this many weeks plus one after it is placed.</div>
                     </div>
                     <div class="form-group">
-                        <label for="set-initial_inventory">Starting inventory</label>
+                        <label for="set-initial_inventory">Starting units on hand</label>
                         <input type="number" id="set-initial_inventory" min="0" onchange="updateSetting('initial_inventory', this.value)">
                     </div>
                     <div class="form-group">
@@ -818,7 +219,7 @@
                     </div>
                 </div>
                 <div class="form-group mt-8">
-                    <label class="checkbox-label"><input type="checkbox" id="set-show_total_weeks" onchange="updateSetting('show_total_weeks', this.checked)"> Show the number of weeks to players and AI agents</label>
+                    <label class="checkbox-label"><input type="checkbox" id="set-show_total_weeks" onchange="updateSetting('show_total_weeks', this.checked)"> Tell players how many weeks a game lasts</label>
                     <div class="hint">Off by default, as in Sterman's experiments, so nobody plays for the end of the game.</div>
                 </div>
                 <div class="form-group">
@@ -867,28 +268,37 @@
                     </div>
                 </div>
             </div>
-            <button class="btn btn-accent btn-lg" style="width:100%" onclick="startGame()">Start Game</button>
+            <button class="btn btn-primary btn-lg btn-block" onclick="startGame()">Start game</button>
         </div>
     </div>
 </div>
 
-<!-- Designing Screen (professor) — waiting for lock-ins -->
+<!-- Student guide preview (instructor) -->
+<div class="modal-backdrop" id="guidePreviewModal" style="display:none">
+    <div class="modal-card wide" role="dialog" aria-modal="true" aria-label="Student guide preview">
+        <p class="hint mb-12">What your students read before they play, for the current settings.</p>
+        <div class="guide" id="guidePreviewBody"></div>
+        <button class="btn btn-primary mt-16" onclick="closeGuidePreview()">Close</button>
+    </div>
+</div>
+
+<!-- Design phase (instructor): students write instructions for their agents -->
 <div class="screen" id="screen-prof-designing">
     <div class="card">
-        <div class="flex justify-between items-center">
-            <h2>Waiting for Agent Lock-ins &amp; Ready</h2>
-            <button class="btn btn-accent btn-sm" onclick="kickAllPlayers()">Kick All</button>
+        <div class="card-head">
+            <h2>Students are writing instructions</h2>
+            <button class="btn btn-danger-outline btn-sm" onclick="kickAllPlayers()">Remove all players</button>
         </div>
-        <div class="progress-text" id="lockInProgress">Agents locked in: 0 / 0</div>
+        <div class="progress-text" id="lockInProgress">Instructions locked in: 0 of 0</div>
         <div class="progress-bar"><div class="fill" id="lockInBar" style="width:0%"></div></div>
-        <div class="progress-text mt-12" id="profReadyProgress">Ready to start: 0 / 0</div>
+        <div class="progress-text mt-12" id="profReadyProgress">Ready: 0 of 0</div>
         <div class="mt-16" id="teamsOverview"></div>
-        <button class="btn btn-green btn-lg mt-20" id="beginBtn" onclick="beginGame()" style="width:100%">Begin game</button>
+        <button class="btn btn-primary btn-lg btn-block mt-20" id="beginBtn" onclick="beginGame()">Begin game</button>
         <p class="hint mt-8">You can begin at any time. A player who has not locked in plays with the instructions they locked in last time, or with the default goal (lowest total cost of the team).</p>
     </div>
 </div>
 
-<!-- Playing Screen (professor) — leaderboard -->
+<!-- A game is running (instructor) -->
 <div class="screen" id="screen-prof-playing">
     <div class="card pause-banner" id="pauseBanner" role="alert" style="display:none">
         <h2>Game paused</h2>
@@ -896,64 +306,61 @@
         <button class="btn btn-primary" onclick="resumeGame()">Resume</button>
     </div>
     <div class="card live-panel" id="livePanel">
-        <div class="flex justify-between items-center" style="flex-wrap:wrap;gap:12px">
+        <div class="card-head">
             <div>
-                <h2 id="liveTitle" style="margin:0">Game running</h2>
+                <h2 id="liveTitle" class="mb-0">Game running</h2>
                 <p class="text-muted text-sm mt-4" id="liveSummary" aria-live="polite"></p>
             </div>
-            <div class="flex gap-12" style="flex-wrap:wrap">
+            <div class="flex gap-12 wrap">
                 <button class="btn btn-primary btn-sm" id="advanceBtn" onclick="advanceWeek()" disabled>Advance now</button>
                 <button class="btn btn-outline btn-sm" id="pauseBtn" onclick="pauseGame()">Pause</button>
                 <button class="btn btn-outline btn-sm" id="resumeBtn" onclick="resumeGame()" style="display:none">Resume</button>
-                <button class="btn btn-accent btn-sm" onclick="endGame()">End game</button>
+                <button class="btn btn-danger-outline btn-sm" onclick="endGame()">End game</button>
             </div>
         </div>
         <p class="hint mt-8" id="advanceHint">Advance now closes the week at once. A player who has not ordered repeats their last order, marked as automatic in the data.</p>
         <div class="live-teams mt-12" id="liveTeams"></div>
     </div>
     <div class="card">
-        <div class="flex justify-between items-center mb-12">
+        <div class="card-head">
             <h2>Ranking by team cost</h2>
-            <div>
-                <span class="progress-text" id="roundProgress"></span>
-            </div>
+            <span class="progress-text" id="roundProgress"></span>
         </div>
         <div class="progress-bar"><div class="fill" id="roundBar" style="width:0%"></div></div>
-        <div id="leaderboard" class="mt-16"></div>
+        <div id="leaderboard" class="ranking mt-16"></div>
         <p class="hint mt-12 ai-usage"></p>
     </div>
 </div>
 
-<!-- Results Screen (professor) -->
+<!-- Results (instructor) -->
 <div class="screen" id="screen-prof-results">
     <div class="card end-note" id="gameEndNote" role="status" style="display:none">
         <p id="gameEndText"></p>
     </div>
     <div class="card">
-        <h2>Ranking by team cost <span class="text-muted text-sm" id="profLeaderboardNote" style="font-weight:400"></span></h2>
-        <div id="finalLeaderboard" class="mt-12"></div>
+        <h2>Ranking by team cost <span class="text-muted text-sm text-normal" id="profLeaderboardNote"></span></h2>
+        <div id="finalLeaderboard" class="ranking"></div>
     </div>
-    <div class="card mt-16" id="profPrizesCard" style="display:none">
+    <div class="card" id="profPrizesCard" style="display:none">
         <h2>Prizes</h2>
-        <div id="profPrizes" class="mt-12"></div>
+        <div id="profPrizes"></div>
     </div>
-    <div class="card mt-16" id="profBullwhipCard" style="display:none">
+    <div class="card" id="profBullwhipCard" style="display:none">
         <h2>Bullwhip effect</h2>
-        <p class="text-muted text-sm mb-12">Variance of each stage's orders divided by the variance of customer demand over the game. 1 means no amplification; n/a when customer demand did not vary.</p>
-        <div id="profBullwhipBody"></div>
+        <p class="text-muted text-sm mb-12 bullwhip-note"></p>
+        <div id="profBullwhipBody" class="table-wrap"></div>
     </div>
-    <div class="card mt-16" id="profStandingsCard" style="display:none">
+    <div class="card" id="profStandingsCard" style="display:none">
         <h2>Standings across games</h2>
         <p class="text-muted text-sm mb-12">Each player's team cost in every game played, ranked by the average per game (teams may change between games).</p>
-        <div id="profStandingsBody"></div>
+        <div id="profStandingsBody" class="table-wrap"></div>
     </div>
-    <div class="card mt-16">
-        <div class="flex gap-16" style="flex-wrap:wrap">
+    <div class="card">
+        <div class="flex gap-12 wrap">
             <button class="btn btn-primary" onclick="restartGame()">Play again (same teams)</button>
             <button class="btn btn-outline" onclick="newGame()">New game (new teams)</button>
             <button class="btn btn-outline" onclick="showSessionOverview()">Week-by-week details</button>
             <button class="btn btn-outline" onclick="exportCsv()">Export CSV</button>
-            <button class="btn btn-outline" onclick="backToSessions()">All sessions</button>
         </div>
         <p class="hint mt-12 ai-usage"></p>
     </div>
@@ -963,92 +370,106 @@
      STUDENT SCREENS
      ════════════════════════════════════════════════════════════ -->
 
-<!-- Join Screen (student) -->
+<!-- Join -->
 <div class="screen" id="screen-join">
-    <div class="card" style="max-width:400px;margin:60px auto;text-align:center">
+    <div class="card narrow text-center">
         <h2>Join the Beer Game</h2>
-        <p class="text-muted mb-20">Enter your name to join the session.</p>
-        <div class="form-group">
-            <input type="text" id="playerNameInput" placeholder="Your name" aria-label="Your name" maxlength="40" style="text-align:center;font-size:18px" onkeydown="if(event.key==='Enter')joinGame()">
+        <div class="form-group text-left">
+            <label for="playerNameInput">Your name</label>
+            <input type="text" id="playerNameInput" maxlength="40" autocomplete="name" onkeydown="if(event.key==='Enter')joinGame()">
+            <div class="hint">Your instructor and your team see this name.</div>
         </div>
-        <button class="btn btn-primary btn-lg" style="width:100%" onclick="joinGame()">Join</button>
-        <div id="joinPlayerCount" class="text-muted mt-12"></div>
+        <button class="btn btn-primary btn-lg btn-block" onclick="joinGame()">Join</button>
+        <p id="joinPlayerCount" class="text-muted mt-12" role="status"></p>
     </div>
 </div>
 
-<!-- Student Waiting -->
+<!-- Waiting for the instructor -->
 <div class="screen" id="screen-student-waiting">
-    <div class="card" style="max-width:500px;margin:60px auto;text-align:center">
-        <div class="counter" id="waitingPlayerCount">0</div>
-        <p style="font-size:18px;margin-top:8px">players joined</p>
-        <p class="mt-16" style="font-size:16px">Welcome, <strong id="welcomeName"></strong>!</p>
-        <p class="mt-8" style="font-size:14px;color:var(--text-light)" id="gamesRemainingInfo"></p>
-        <p class="text-muted mt-12 pulse" id="waitingHint">Waiting for your instructor to start the game<span class="waiting-dots"></span></p>
+    <div class="card narrow text-center">
+        <h2>Welcome, <span id="welcomeName"></span></h2>
+        <p class="lead" id="waitingPlayerCount" role="status"></p>
+        <p class="text-muted mt-8" id="gamesRemainingInfo"></p>
+        <p class="text-muted mt-12" id="waitingHint">Waiting for your instructor to start the game<span class="waiting-dots" aria-hidden="true"></span></p>
     </div>
 </div>
 
-<!-- Guide (shown before design or human play) -->
+<!-- The guide, shown before the first design or play screen -->
 <div class="screen" id="screen-student-guide">
-    <div style="position:relative;width:100%;max-width:1200px;margin:0 auto">
-        <iframe id="guideIframe" src="" style="width:100%;height:82vh;border:none;border-radius:16px;background:#0F1923"></iframe>
-        <div style="text-align:center;margin-top:16px">
-            <button class="btn btn-primary btn-lg" onclick="dismissGuide()" style="min-width:260px;font-size:18px">Got it — Let's Play!</button>
-        </div>
+    <div class="card guide-card">
+        <div class="guide" id="guideBody"></div>
+        <button class="btn btn-primary btn-lg mt-20" onclick="dismissGuide()">Continue</button>
     </div>
 </div>
 
-<!-- Agent Design (student) -->
+<!-- Writing instructions for the agent(s) -->
 <div class="screen" id="screen-student-design">
     <div class="card">
-        <div id="studentTeamInfo"></div>
+        <div class="card-head">
+            <div id="studentTeamInfo"></div>
+            <button class="btn btn-link btn-sm" onclick="reopenGuide()">How the game works</button>
+        </div>
         <p class="hint mt-8 multi-role-note"></p>
         <div class="divider"></div>
         <div id="strategyPickers"></div>
-        <button class="btn btn-green btn-lg mt-20" style="width:100%" onclick="lockIn()" id="lockInBtn">Lock In</button>
+        <button class="btn btn-primary btn-lg btn-block mt-20" onclick="lockIn()" id="lockInBtn">Lock in</button>
     </div>
 </div>
 
-<!-- Student Locked -->
+<!-- Instructions locked in -->
 <div class="screen" id="screen-student-locked">
-    <div class="card" style="text-align:center;max-width:500px;margin:60px auto">
-        <div style="font-size:48px;margin-bottom:12px">&#9989;</div>
-        <h2>Strategies Locked In!</h2>
-        <p class="text-muted mt-8">Press <strong>Ready</strong> when you are done. Your instructor begins the game.</p>
-        <div class="progress-text mt-16" id="lockWaitProgress">0 / 0 locked in</div>
-        <div class="progress-text mt-8" id="readyProgress">0 / 0 ready</div>
-        <button class="btn btn-primary btn-lg mt-20" id="readyBtn" style="width:100%" onclick="pressReady()">I'm ready</button>
-        <button class="btn btn-outline btn-sm mt-12" style="width:100%" onclick="unlockStrategies()">&larr; Back: edit my instructions</button>
-        <p class="text-muted mt-12" id="readyHint" style="display:none">Waiting for your instructor to begin the game<span class="waiting-dots"></span></p>
+    <div class="card narrow text-center">
+        <h2>Instructions locked in</h2>
+        <p class="text-muted mt-8">Press <strong>I'm ready</strong> when you are done. Your instructor begins the game.</p>
+        <div class="progress-text mt-16" id="lockWaitProgress">0 of 0 locked in</div>
+        <div class="progress-text mt-8" id="readyProgress">0 of 0 ready</div>
+        <button class="btn btn-primary btn-lg btn-block mt-20" id="readyBtn" onclick="pressReady()">I'm ready</button>
+        <button class="btn btn-outline btn-sm btn-block mt-12" onclick="unlockStrategies()">&larr; Edit my instructions</button>
+        <p class="text-muted mt-12" id="readyHint" style="display:none">Waiting for your instructor to begin the game<span class="waiting-dots" aria-hidden="true"></span></p>
     </div>
 </div>
 
-<!-- Student Playing -->
+<!-- Playing -->
 <div class="screen" id="screen-student-playing">
-    <p class="hint mb-8 team-note multi-role-note"></p>
-    <p class="hint mb-8 team-note" id="aiPartnerNote"></p>
+    <div class="play-header">
+        <div class="play-header-main">
+            <span id="playRoles"></span>
+            <span class="text-muted" id="playTeam"></span>
+            <strong id="playWeek"></strong>
+        </div>
+        <button class="btn btn-link btn-sm" onclick="reopenGuide()">How the game works</button>
+    </div>
+    <p class="team-note multi-role-note"></p>
+    <p class="team-note" id="aiPartnerNote"></p>
     <!-- Role tabs for players with more than one role -->
-    <div class="tabs" id="roleTabs" style="display:none"></div>
+    <div class="tabs" id="roleTabs" role="tablist" aria-label="Your roles" style="display:none"></div>
 
-    <div class="card mb-12 pause-banner" id="studentPauseNote" role="status" style="display:none">
+    <div class="card pause-banner" id="studentPauseNote" role="status" style="display:none">
         <p>The game is paused. Please wait for your instructor.</p>
     </div>
 
-    <!-- Order form for human seats, above the board so it is visible without scrolling -->
-    <div id="humanOrderPanel" class="card mb-12" style="display:none;border:2px solid var(--accent);background:var(--card)">
-        <div class="flex justify-between items-center mb-12">
-            <h2 id="humanOrderTitle" style="margin:0">Place your order</h2>
-            <button class="btn btn-primary btn-lg" id="humanOrderSubmitBtn" onclick="submitHumanOrders()">Submit order</button>
-        </div>
+    <!-- Order form for human seats, at the top so it is visible without scrolling -->
+    <div id="humanOrderPanel" class="card order-panel" style="display:none">
+        <h2 id="humanOrderTitle" class="mb-12">Place your order</h2>
         <div id="humanOrderForms"></div>
-        <div id="humanOrderWaiting" style="display:none" class="text-muted text-center mt-12">
-            <p>Order placed. Waiting for the other players <span id="humanOrderProgress"></span></p>
+        <div class="flex justify-end mt-12">
+            <button class="btn btn-primary" id="humanOrderSubmitBtn" onclick="submitHumanOrders()">Submit order</button>
         </div>
+        <p class="text-muted text-center mt-12" id="humanOrderWaiting" role="status" style="display:none">
+            Order placed. Waiting for the other players <span id="humanOrderProgress"></span>
+        </p>
     </div>
 
-    <!-- Game Board — 16:9 SVG canvas -->
+    <!-- Shown while a week is being played, in place of the order form -->
+    <div class="card text-center" id="roundProcessingNote" role="status" style="display:none">
+        <h3 id="roundProcessingTitle">Week in progress</h3>
+        <p class="text-muted" id="roundProcessingText"></p>
+    </div>
+
+    <!-- Game board: hidden on narrow screens, where the figures above and the history below carry the same numbers -->
     <div class="game-board" id="gameBoard">
-        <button class="fullscreen-btn" onclick="toggleFullscreen()">&#x26F6; Fullscreen</button>
-        <svg id="gameSvg" viewBox="0 0 1800 1000" preserveAspectRatio="xMidYMid meet">
+        <button class="board-btn" id="fullscreenBtn" onclick="toggleFullscreen()">Full screen</button>
+        <svg id="gameSvg" viewBox="0 0 1800 1000" preserveAspectRatio="xMidYMid meet" role="img" aria-label="The supply chain of your team: Factory, Distributor, Wholesaler, Retailer and the customers, with the shipments on their way">
 
       <!-- ═══ DEFS ══════════════════════════════════════ -->
       <defs>
@@ -1216,8 +637,6 @@
               <rect x="-1" y="-52" width="2" height="22" fill="#FAF0D8" stroke="#5A2A12" stroke-width="0.6"/>
               <rect x="-22" y="-31" width="22" height="2" fill="#FAF0D8" stroke="#5A2A12" stroke-width="0.6"/>
               <rect x="0"   y="-31" width="22" height="2" fill="#FAF0D8" stroke="#5A2A12" stroke-width="0.6"/>
-              <animateTransform attributeName="transform" type="rotate"
-                                from="0 0 -30" to="360 0 -30" dur="14s" repeatCount="indefinite"/>
             </g>
           </g>
         </symbol>
@@ -1555,23 +974,6 @@
         <rect x="-32" y="-90" width="16" height="5"  fill="#4A148C"/>
         <rect x="-4"  y="-80" width="16" height="58" fill="#8E4DA0" stroke="#4A148C" stroke-width="1.6"/>
         <rect x="-4"  y="-84" width="16" height="5"  fill="#4A148C"/>
-        <g opacity="0.88">
-          <circle cx="-52" cy="-82" r="7" fill="#fff">
-            <animate attributeName="cy"      values="-82;-116;-150" dur="3.2s" repeatCount="indefinite"/>
-            <animate attributeName="r"       values="7;11;15"        dur="3.2s" repeatCount="indefinite"/>
-            <animate attributeName="opacity" values="0.85;0.4;0"     dur="3.2s" repeatCount="indefinite"/>
-          </circle>
-          <circle cx="-24" cy="-96" r="7" fill="#fff">
-            <animate attributeName="cy"      values="-96;-130;-164" dur="3.6s" begin="1s" repeatCount="indefinite"/>
-            <animate attributeName="r"       values="7;11;15"        dur="3.6s" begin="1s" repeatCount="indefinite"/>
-            <animate attributeName="opacity" values="0.85;0.4;0"     dur="3.6s" begin="1s" repeatCount="indefinite"/>
-          </circle>
-          <circle cx="4"   cy="-88" r="7" fill="#fff">
-            <animate attributeName="cy"      values="-88;-122;-156" dur="3.4s" begin="0.5s" repeatCount="indefinite"/>
-            <animate attributeName="r"       values="7;11;15"        dur="3.4s" begin="0.5s" repeatCount="indefinite"/>
-            <animate attributeName="opacity" values="0.85;0.4;0"     dur="3.4s" begin="0.5s" repeatCount="indefinite"/>
-          </circle>
-        </g>
         <g fill="#FFF3B8" stroke="#4A148C" stroke-width="1.2">
           <rect x="-80" y="14" width="20" height="18"/>
           <rect x="-52" y="14" width="20" height="18"/>
@@ -1605,18 +1007,12 @@
 
     </svg>
     </div>
-
-    <!-- Week progress (hidden, kept for JS refs) -->
-    <div style="display:none">
-        <h2 id="studentRoleTitle">Your Role</h2>
-        <span id="studentRoundProgress"></span>
-        <div class="progress-bar"><div class="fill" id="studentRoundBar" style="width:0%"></div></div>
-    </div>
+    <p class="hint board-narrow-note">The board is shown on wider screens. Your figures are in your history below.</p>
 
     <!-- Weekly history of the active role -->
     <div class="card mt-16">
         <h2>Your weeks</h2>
-        <div style="overflow-x:auto;max-height:300px">
+        <div class="table-wrap history-wrap">
             <table class="data-table" id="roundTable">
                 <thead id="roundTableHead"></thead>
                 <tbody id="roundTableBody"></tbody>
@@ -1625,105 +1021,97 @@
     </div>
 
     <!-- Charts -->
-    <div class="charts-row mt-16">
+    <div class="charts-row">
         <div class="chart-container">
             <h3>Your orders and the orders you received</h3>
-            <canvas id="chartOrdersDemand" class="chart-canvas"></canvas>
+            <canvas id="chartOrdersDemand" class="chart-canvas" role="img" aria-label="Line chart of your orders and the orders you received, by week. The same numbers are in the table above."></canvas>
             <div class="chart-legend">
-                <div class="chart-legend-item"><div class="chart-legend-dot" style="background:#E67E22"></div> Your orders</div>
-                <div class="chart-legend-item"><div class="chart-legend-dot" style="background:#7F8C8D"></div> <span id="chartOrdersDemandLabel">Incoming order</span></div>
+                <div class="chart-legend-item"><span class="chart-legend-dot" style="background:#B85C00"></span> Your orders</div>
+                <div class="chart-legend-item"><span class="chart-legend-dot" style="background:#5F6B76"></span> <span id="chartOrdersDemandLabel">Incoming order</span></div>
             </div>
         </div>
         <div class="chart-container">
             <h3>On hand and backlog</h3>
-            <canvas id="chartInventory" class="chart-canvas"></canvas>
+            <canvas id="chartInventory" class="chart-canvas" role="img" aria-label="Line chart of your units on hand and your backlog, by week. The same numbers are in the table above."></canvas>
             <div class="chart-legend">
-                <div class="chart-legend-item"><div class="chart-legend-dot" style="background:#27AE60"></div> On hand</div>
-                <div class="chart-legend-item"><div class="chart-legend-dot" style="background:#E74C3C"></div> Backlog</div>
+                <div class="chart-legend-item"><span class="chart-legend-dot" style="background:#2E7D4F"></span> On hand</div>
+                <div class="chart-legend-item"><span class="chart-legend-dot" style="background:#B03A2E"></span> Backlog (shown below zero)</div>
             </div>
         </div>
     </div>
-    <div class="chart-container mt-16">
+    <div class="chart-container">
         <h3>Your cost so far</h3>
-        <canvas id="chartCost" class="chart-canvas" style="height:160px"></canvas>
-    </div>
-
-    <!-- Shown while a week is being played -->
-    <div class="card mt-16" id="roundProcessingNote" style="display:none;text-align:center">
-        <div class="boot-spinner" style="margin: 0 auto 10px"></div>
-        <h3 id="roundProcessingTitle">Week in progress</h3>
-        <p class="text-muted" id="roundProcessingText"></p>
+        <canvas id="chartCost" class="chart-canvas short" role="img" aria-label="Line chart of your cost so far, by week. The same numbers are in the table above."></canvas>
     </div>
 </div>
 
-<!-- Student Results -->
+<!-- Results (student) -->
 <div class="screen" id="screen-student-results">
-    <div class="card" style="text-align:center">
+    <div class="card text-center">
         <h2>Game over</h2>
         <div id="studentFinalRank" class="mt-12"></div>
         <p class="text-muted mt-12">Your instructor decides whether you play another game.</p>
     </div>
-    <div class="card mt-16">
-        <h2>Ranking by team cost <span class="text-muted text-sm" id="studentLeaderboardNote" style="font-weight:400"></span></h2>
-        <div id="studentLeaderboard"></div>
+    <div class="card">
+        <h2>Ranking by team cost <span class="text-muted text-sm text-normal" id="studentLeaderboardNote"></span></h2>
+        <div id="studentLeaderboard" class="ranking"></div>
     </div>
-    <div class="card mt-16" id="studentPrizesCard" style="display:none">
+    <div class="card" id="studentPrizesCard" style="display:none">
         <h2>Prizes</h2>
-        <div id="studentPrizes" class="mt-12"></div>
+        <div id="studentPrizes"></div>
     </div>
-    <div class="card mt-16" id="studentBullwhipCard" style="display:none">
+    <div class="card" id="studentBullwhipCard" style="display:none">
         <h2>Bullwhip effect in your team</h2>
-        <p class="text-muted text-sm mb-12">Variance of each stage's orders divided by the variance of customer demand over the game. 1 means no amplification; n/a when customer demand did not vary.</p>
-        <div id="studentBullwhipBody"></div>
+        <p class="text-muted text-sm mb-12 bullwhip-note"></p>
+        <div id="studentBullwhipBody" class="table-wrap"></div>
     </div>
-    <div class="card mt-16" id="studentStandingsCard" style="display:none">
+    <div class="card" id="studentStandingsCard" style="display:none">
         <h2>Standings across games</h2>
         <p class="text-muted text-sm mb-12">Each player's team cost in every game played, ranked by the average per game.</p>
-        <div id="studentStandingsBody"></div>
+        <div id="studentStandingsBody" class="table-wrap"></div>
     </div>
 
-    <!-- Collapsible team summary (week by week) -->
-    <div class="card mt-16" id="studentTeamSummaryCard">
-        <div class="flex justify-between items-center" style="cursor:pointer" onclick="toggleStudentTeamSummary()">
-            <h2>Your team, week by week</h2>
-            <span id="studentTeamSummaryToggle" style="font-size:22px;color:var(--text-muted)">&#9656;</span>
-        </div>
+    <!-- Every game of the own team, week by week -->
+    <div class="card" id="studentTeamSummaryCard">
+        <button class="disclosure" aria-expanded="false" aria-controls="studentTeamSummaryBody" onclick="toggleDisclosure(this)">
+            <span class="disclosure-title">Your team, week by week</span>
+            <span class="disclosure-mark" aria-hidden="true"></span>
+        </button>
         <p class="text-muted text-sm mt-8">Open a game to see the orders of every stage, the costs and every week.</p>
-        <div id="studentTeamSummaryBody" style="display:none" class="mt-12"></div>
+        <div id="studentTeamSummaryBody" class="mt-12" hidden></div>
     </div>
 
-    <!-- Collapsible AI reasoning archive -->
-    <div class="card mt-16" id="reasoningArchiveCard">
-        <div class="flex justify-between items-center" style="cursor:pointer" onclick="toggleReasoningArchive()">
-            <h2>What the AI agents said</h2>
-            <span id="reasoningArchiveToggle" style="font-size:22px;color:var(--text-muted)">&#9656;</span>
-        </div>
+    <!-- What the AI agents of the own team said -->
+    <div class="card" id="reasoningArchiveCard">
+        <button class="disclosure" aria-expanded="false" aria-controls="reasoningArchiveBody" onclick="toggleDisclosure(this)">
+            <span class="disclosure-title">What the AI agents said</span>
+            <span class="disclosure-mark" aria-hidden="true"></span>
+        </button>
         <p class="text-muted text-sm mt-8">Open a game to read each agent's reasoning, week by week.</p>
-        <div id="reasoningArchiveBody" style="display:none" class="mt-12"></div>
+        <div id="reasoningArchiveBody" class="mt-12" hidden></div>
     </div>
 </div>
 
-<!-- Game-Over Peek modal: shown briefly before throwing student to results -->
+<!-- The own team's result, shown before the full results screen -->
 <div class="modal-backdrop" id="gameOverPeekModal" style="display:none">
-    <div class="modal-card" style="max-width:720px">
-        <h2>Game over: your team's result</h2>
+    <div class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="gameOverPeekTitle">
+        <h2 id="gameOverPeekTitle">Game over: your team's result</h2>
         <div id="gameOverPeekBody" class="mt-12"></div>
-        <div class="flex gap-12 mt-16" style="justify-content:flex-end">
-            <button class="btn btn-primary" onclick="dismissGameOverPeek()">See the results &rarr;</button>
+        <div class="flex justify-end mt-16">
+            <button class="btn btn-primary" onclick="dismissGameOverPeek()">See the results</button>
         </div>
     </div>
 </div>
 
-
-<script src="/static/js/core.js?v=36"></script>
-<script src="/static/js/ws.js?v=36"></script>
-<script src="/static/js/sessions.js?v=36"></script>
-<script src="/static/js/lobby.js?v=36"></script>
-<script src="/static/js/results.js?v=36"></script>
-<script src="/static/js/team-summary.js?v=36"></script>
-<script src="/static/js/student.js?v=36"></script>
-<script src="/static/js/board.js?v=36"></script>
-<script src="/static/js/charts.js?v=36"></script>
-<script src="/static/js/main.js?v=36"></script>
+<script src="/static/js/core.js?v=39"></script>
+<script src="/static/js/ws.js?v=39"></script>
+<script src="/static/js/sessions.js?v=39"></script>
+<script src="/static/js/lobby.js?v=39"></script>
+<script src="/static/js/results.js?v=39"></script>
+<script src="/static/js/team-summary.js?v=39"></script>
+<script src="/static/js/student.js?v=39"></script>
+<script src="/static/js/board.js?v=39"></script>
+<script src="/static/js/charts.js?v=39"></script>
+<script src="/static/js/main.js?v=39"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-// Shared app state, screen switching, the guide overlay, API helpers and HTML escaping.
+// Shared app state, screen switching, the students' guide, API helpers and HTML escaping.
 // Classic script: functions are global so inline onclick handlers can call them.
 //
 // Every string that comes from a user, the server or an AI agent goes into the page
@@ -15,6 +15,7 @@ const APP = {
     roles: [],
     activeRole: null,
     teamId: null,
+    teamName: '',         // student: name of the own team, shown while playing
     playMode: 'ai',
     totalRounds: null,    // the number of weeks; null for students when it is not shown
     openWeek: null,       // student: the week whose order form is open
@@ -23,9 +24,11 @@ const APP = {
     accessCode: null,     // instructor: kept in sessionStorage for this tab only
     uiKey: null,          // instructor's own API key (self-hosting only): page memory only
     ai: null,             // AI availability of the open session (instructor)
+    aiUsage: null,        // instructor: the last AI usage figures from the server
     sessionName: '',      // instructor: name of the open session, shown in the session bar
     paused: false,        // the running game is paused
     lockedIn: null,       // design phase: {locked, total} players who locked in
+    guide: null,          // the students' guide for the session's settings (state.guide)
 };
 
 // ── Credentials kept in the browser ───────────────────
@@ -64,10 +67,13 @@ function usePlayerIdentity(sid, identity) {
 const SESSION_SCREENS = new Set(['screen-lobby', 'screen-prof-designing', 'screen-prof-playing',
                                  'screen-prof-results', 'screen-prof-overview']);
 
+// A new screen opens at its top; showing the same screen again keeps the scroll position.
 function showScreen(id) {
+    const changed = activeScreenId() !== id;
     document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
     const el = document.getElementById(id);
     if (el) el.classList.add('active');
+    if (changed) window.scrollTo(0, 0);
 
     const bar = document.getElementById('sessionBar');
     if (bar) {
@@ -75,54 +81,126 @@ function showScreen(id) {
         bar.style.display = show ? '' : 'none';
         document.getElementById('sessionBarName').textContent = show ? APP.sessionName : '';
     }
+    if (id !== 'screen-student-playing') exitFullscreen();
+}
 
-    // Animated gear backdrop ONLY on the API-key screen (prof) and the
-    // name-entry screen (student). Everywhere else the original puzzle
-    // background stays.
-    const gearScreens = new Set(['screen-setup', 'screen-join']);
-    document.body.classList.toggle('gear-bg-active', gearScreens.has(id));
+// One colored badge per role, e.g. for a player who plays two stages.
+function roleBadges(roles) {
+    return roles.map(role => `<span class="role-badge ${role}">${role}</span>`).join('');
+}
 
-    // Exit fullscreen game board if leaving the playing screen
-    if (id !== 'screen-student-playing' && id !== 'screen-prof-playing') {
-        const b = document.getElementById('gameBoard');
-        if (b && b.classList.contains('fullscreen')) {
-            b.classList.remove('fullscreen');
-            const btn = b.querySelector('.fullscreen-btn');
-            if (btn) btn.textContent = '⛶ Fullscreen';
+function activeScreenId() {
+    const el = document.querySelector('.screen.active');
+    return el ? el.id : null;
+}
+
+// Disclosure buttons (aria-expanded) that show and hide the element they control.
+function toggleDisclosure(button) {
+    const open = button.getAttribute('aria-expanded') !== 'true';
+    button.setAttribute('aria-expanded', String(open));
+    const body = document.getElementById(button.getAttribute('aria-controls'));
+    if (body) body.hidden = !open;
+    return open;
+}
+
+// A button that shows and hides the element right after it. Returns true when opened.
+function toggleNext(button) {
+    const open = button.getAttribute('aria-expanded') !== 'true';
+    button.setAttribute('aria-expanded', String(open));
+    button.nextElementSibling.hidden = !open;
+    return open;
+}
+
+// ── The students' guide ───────────────────────────────
+// The server writes the guide from the session's settings (state.guide). A student sees
+// it once per session and play mode before their first design or play screen, and again
+// on request; the instructor can preview it from the lobby.
+let guideReturnScreen = null;   // the screen to show when the guide is closed
+
+function guideStorageKey() {
+    return `beer_guide_seen:${APP.sessionId}:${APP.playMode}`;
+}
+function guideSeen() {
+    try { return sessionStorage.getItem(guideStorageKey()) === '1'; } catch (e) { return false; }
+}
+function markGuideSeen() {
+    try { sessionStorage.setItem(guideStorageKey(), '1'); } catch (e) {}
+}
+
+function textElement(tag, text) {
+    const el = document.createElement(tag);
+    el.textContent = text;
+    return el;
+}
+
+// The figures of the order form, with the labels used everywhere: [label, explanation].
+// A figure that the Retailer or the Factory sees under another name says so.
+function guideFigures() {
+    const variants = { Retailer: seatFields('Retailer'), Factory: seatFields('Factory') };
+    return seatFields('Wholesaler').map(([, label, help], i) => {
+        let text = `${help}.`;
+        for (const [role, fields] of Object.entries(variants)) {
+            const [, otherLabel, otherHelp] = fields[i];
+            if (otherLabel !== label) text += ` At the ${role}: ${otherLabel}, ${otherHelp.toLowerCase()}.`;
         }
-        document.body.style.overflow = '';
+        return [label, text];
+    });
+}
+
+function figureList() {
+    const list = document.createElement('dl');
+    list.className = 'figure-list';
+    for (const [label, text] of guideFigures()) {
+        list.appendChild(textElement('dt', label));
+        list.appendChild(textElement('dd', text));
+    }
+    return list;
+}
+
+function renderGuide(container, guide) {
+    container.textContent = '';
+    container.appendChild(textElement('h2', guide.title));
+    for (const section of guide.sections) {
+        const el = document.createElement('section');
+        el.appendChild(textElement('h3', section.heading));
+        section.paragraphs.forEach((text, i) => {
+            el.appendChild(textElement('p', text));
+            if (i === 0 && section.figures) el.appendChild(figureList());
+        });
+        if (section.items.length) {
+            const steps = document.createElement('ol');
+            section.items.forEach(text => steps.appendChild(textElement('li', text)));
+            el.appendChild(steps);
+        }
+        container.appendChild(el);
     }
 }
 
-// ── Guide Screen ──────────────────────────────────────
-// Track whether guide was already shown this session (per mode)
-const guideShown = { human: false, ai: false };
-let guidePendingScreen = null;   // screen to show after guide dismissed
-let guidePendingSetup = null;    // callback to run after guide dismissed
-
-function showGuide(mode, nextScreen, setupFn) {
-    const key = mode === 'human' ? 'human' : 'ai';
-    if (guideShown[key]) {
-        // Already shown — skip guide
-        if (setupFn) setupFn();
-        showScreen(nextScreen);
-        return;
-    }
-    guideShown[key] = true;
-    guidePendingScreen = nextScreen;
-    guidePendingSetup = setupFn || null;
-    const src = mode === 'human' ? '/static/guide-human.html' : '/static/guide-ai.html';
-    document.getElementById('guideIframe').src = src;
+// Students: the guide in place of the screen `returnTo` until they continue.
+function openGuide(returnTo) {
+    if (!APP.guide) { showScreen(returnTo); return; }
+    guideReturnScreen = returnTo;
+    renderGuide(document.getElementById('guideBody'), APP.guide);
     showScreen('screen-student-guide');
+    window.scrollTo(0, 0);
 }
 
+function guideOpen() {
+    return guideReturnScreen !== null;
+}
+
+function reopenGuide() {
+    openGuide(activeScreenId() || 'screen-student-playing');
+}
+
+// Back to the screen behind the guide, filled again from the server (charts drawn while
+// a screen is hidden have no size).
 function dismissGuide() {
-    document.getElementById('guideIframe').src = '';
-    const setup = guidePendingSetup;
-    if (guidePendingScreen) showScreen(guidePendingScreen);
-    guidePendingScreen = null;
-    guidePendingSetup = null;
-    if (setup) setup();
+    markGuideSeen();
+    const back = guideReturnScreen;
+    guideReturnScreen = null;
+    if (back) showScreen(back);
+    resyncStudent();
 }
 
 // ── API helpers ────────────────────────────────────────

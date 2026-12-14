@@ -4,9 +4,6 @@ import re
 
 from support import ROLES, create_session, get_state, join_players, start, submit_week, wait_for_state
 
-# Loaded at runtime by the guide screen, so they do not appear as src/href in the page.
-RUNTIME_PAGES = ["/static/guide-human.html", "/static/guide-ai.html"]
-
 
 def test_index_page_and_its_static_assets_load(client):
     page = client.get("/")
@@ -15,7 +12,7 @@ def test_index_page_and_its_static_assets_load(client):
 
     assets = re.findall(r'(?:src|href)="(/static/[^"?#]+)', page.text)
     assert assets, "the page should load its CSS and scripts from /static/"
-    for url in assets + RUNTIME_PAGES:
+    for url in assets:
         assert client.get(url).status_code == 200, url
 
 

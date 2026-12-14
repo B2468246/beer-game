@@ -1,7 +1,7 @@
 // Instructor: sessions list, context menu and finished-session overview.
 // Classic script: functions are global so inline onclick handlers can call them.
 
-// ── Professor: sessions browser ────────────────────────
+// ── Instructor: sessions list ───────────────────────────
 async function showSessionsScreen() {
     showScreen('screen-prof-sessions');
     await refreshSessionsList();
@@ -50,26 +50,27 @@ async function refreshSessionsList() {
     }
     empty.style.display = 'none';
     list.innerHTML = items.map(s => {
-        const phaseLabel = ({lobby:'Lobby', designing:'Designing', playing:'Playing', finished:'Finished'})[s.phase] || escapeHtml(s.phase);
-        const phaseClass = `phase-${s.phase || 'lobby'}`;
-        const updated = s.updated_at ? new Date(s.updated_at * 1000).toLocaleString() : '';
-        return `<div class="session-item" data-sid="${s.session_id}"
-                 onclick="openSession('${s.session_id}')"
-                 oncontextmenu="openSessionCtxMenu(event, '${s.session_id}'); return false;">
-            <div class="session-main">
-                <div class="session-name">${escapeHtml(s.name || s.session_id)}</div>
-                <div class="session-meta">
-                    <span class="phase-pill ${phaseClass}">${phaseLabel}</span>
+        const phaseLabel = PHASE_LABELS[s.phase] || escapeHtml(s.phase);
+        const updated = s.updated_at ? new Date(s.updated_at * 1000).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : '';
+        const sid = escapeHtml(s.session_id);
+        return `<div class="session-item" oncontextmenu="openSessionCtxMenu(event, '${sid}'); return false;">
+            <button class="session-main" onclick="openSession('${sid}')">
+                <span class="session-name">${escapeHtml(s.name || s.session_id)}</span>
+                <span class="session-meta">
+                    <span class="phase-pill phase-${escapeHtml(s.phase || 'lobby')}">${phaseLabel}</span>
                     <span>${s.player_count} player${s.player_count !== 1 ? 's' : ''}</span>
                     <span>${s.team_count} team${s.team_count !== 1 ? 's' : ''}</span>
                     <span>${weekLabel(s.current_round, s.total_rounds)}</span>
-                    <span class="text-muted">${updated}</span>
-                </div>
-            </div>
-            <button class="session-dots" onclick="event.stopPropagation(); openSessionCtxMenu(event, '${s.session_id}')" title="Actions">⋯</button>
+                    <span>${updated}</span>
+                </span>
+            </button>
+            <button class="session-menu-btn" aria-label="Actions for this session" aria-haspopup="menu"
+                    onclick="event.stopPropagation(); openSessionCtxMenu(event, '${sid}')">&hellip;</button>
         </div>`;
     }).join('');
 }
+
+const PHASE_LABELS = { lobby: 'Lobby', designing: 'Writing instructions', playing: 'Playing', finished: 'Finished' };
 
 function openCreateSessionDialog() {
     document.getElementById('newSessionName').value = '';
@@ -153,7 +154,7 @@ function renderSession(s) {
     }
 }
 
-// ── Right-click context menu ───────────────────────────
+// ── Session menu (menu button or right-click) ──────────
 let _ctxSessionId = null;
 function openSessionCtxMenu(ev, sid) {
     ev.preventDefault();
@@ -161,28 +162,21 @@ function openSessionCtxMenu(ev, sid) {
     _ctxSessionId = sid;
     const m = document.getElementById('sessionCtxMenu');
     m.style.display = '';
-    const x = (ev.clientX || 0);
-    const y = (ev.clientY || 0);
-    m.style.left = x + 'px';
-    m.style.top = y + 'px';
+    // A keyboard click has no pointer position: place the menu at the button.
+    const anchor = ev.clientX || ev.clientY ? { x: ev.clientX, y: ev.clientY }
+        : (r => ({ x: r.left, y: r.bottom }))(ev.currentTarget.getBoundingClientRect());
+    m.style.left = Math.min(anchor.x, window.innerWidth - m.offsetWidth - 8) + 'px';
+    m.style.top = anchor.y + 'px';
+    m.querySelector('.ctx-item').focus();
 }
 function hideSessionCtxMenu() {
     document.getElementById('sessionCtxMenu').style.display = 'none';
     _ctxSessionId = null;
 }
 document.addEventListener('click', () => hideSessionCtxMenu());
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideSessionCtxMenu(); });
 
 function ctxOpenSession() { if (_ctxSessionId) { const sid = _ctxSessionId; hideSessionCtxMenu(); openSession(sid); } }
-async function ctxRenameSession() {
-    if (!_ctxSessionId) return;
-    const sid = _ctxSessionId;
-    hideSessionCtxMenu();
-    const name = prompt('New session name:');
-    if (!name) return;
-    // Simple rename: settings endpoint doesn't cover name; reuse /api/sessions POST? No.
-    // We'll PATCH via a tiny endpoint — for now, fall back: not supported.
-    alert('Renaming is not implemented yet.');
-}
 async function ctxDeleteSession() {
     if (!_ctxSessionId) return;
     const sid = _ctxSessionId;
@@ -211,6 +205,8 @@ function backToResults() {
 
 function renderSessionOverview(s) {
     document.getElementById('overviewTitle').textContent = `Game ${s.game_num}, week by week`;
+    document.getElementById('overviewHint').textContent = 'Open a team to see every week and every order.' +
+        (s.settings.play_mode === 'human' ? '' : ' For AI seats, the reasoning is shown as well.');
     const body = document.getElementById('overviewBody');
     const teams = (s.teams_summary || []).slice().sort((a, b) => a.total_cost - b.total_cost);
     if (!teams.length) { body.innerHTML = '<p class="text-muted">No weeks played yet.</p>'; return; }
@@ -219,29 +215,18 @@ function renderSessionOverview(s) {
             `<span class="role-badge ${r.role}">${r.role}</span> ${escapeHtml(r.player_name)} <span class="text-muted">(${money(r.cost)})</span>`
         ).join(' · ');
         return `<div class="overview-team">
-            <button class="overview-team-head" onclick="toggleOverviewTeam('${team.id}')">
-                <div class="lb-rank ${rankClass(i)}">${i + 1}</div>
-                <div class="overview-team-info">
-                    <div class="team-name">${escapeHtml(team.name)}</div>
-                    <div class="team-members">${roleSummary}</div>
-                </div>
-                <div class="lb-cost">${money(team.total_cost)}</div>
-                <span class="overview-toggle" id="overview-toggle-${team.id}">▸</span>
+            <button class="overview-team-head" aria-expanded="false" onclick="toggleNext(this)">
+                <span class="lb-rank ${rankClass(i)}">${i + 1}</span>
+                <span class="overview-team-info">
+                    <span class="team-name">${escapeHtml(team.name)}</span>
+                    <span class="team-members">${roleSummary}</span>
+                </span>
+                <span class="lb-cost">${money(team.total_cost)}</span>
+                <span class="disclosure-mark" aria-hidden="true"></span>
             </button>
-            <div class="overview-team-body" id="overview-body-${team.id}" style="display:none">
-                ${renderOverviewTeamRounds(team)}
-            </div>
+            <div class="overview-team-body" hidden>${renderOverviewTeamRounds(team)}</div>
         </div>`;
     }).join('');
-}
-
-function toggleOverviewTeam(tid) {
-    const body = document.getElementById(`overview-body-${tid}`);
-    const tog = document.getElementById(`overview-toggle-${tid}`);
-    if (!body) return;
-    const open = body.style.display !== 'none';
-    body.style.display = open ? 'none' : '';
-    if (tog) tog.textContent = open ? '▸' : '▾';
 }
 
 function renderOverviewTeamRounds(team) {
@@ -249,13 +234,12 @@ function renderOverviewTeamRounds(team) {
     if (!weeks) return '<p class="text-muted">No weeks played yet.</p>';
     let html = '';
     for (let i = 0; i < weeks; i++) {
-        const rid = `${team.id}-week-${i + 1}`;
         html += `<div class="overview-round">
-            <button class="overview-round-head" onclick="toggleOverviewRound('${rid}')">
+            <button class="overview-round-head" aria-expanded="false" onclick="toggleNext(this)">
                 <strong>Week ${i + 1}</strong>
-                <span class="overview-toggle" id="overview-rtog-${rid}">▸</span>
+                <span class="disclosure-mark" aria-hidden="true"></span>
             </button>
-            <div class="overview-round-body" id="overview-rbody-${rid}" style="display:none">`;
+            <div class="overview-round-body" hidden>`;
         for (const role of ROLES) {
             const r = team.roles.find(x => x.role === role);
             const rd = r && (r.rounds || [])[i];
@@ -271,13 +255,4 @@ function renderOverviewTeamRounds(team) {
         html += '</div></div>';
     }
     return html;
-}
-
-function toggleOverviewRound(rid) {
-    const body = document.getElementById(`overview-rbody-${rid}`);
-    const tog = document.getElementById(`overview-rtog-${rid}`);
-    if (!body) return;
-    const open = body.style.display !== 'none';
-    body.style.display = open ? 'none' : '';
-    if (tog) tog.textContent = open ? '▸' : '▾';
 }

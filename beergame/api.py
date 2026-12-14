@@ -109,7 +109,7 @@ def _client(request: Request) -> str:
 def bound_session_id() -> str:
     sid = current_session_id.get()
     if sid is None:
-        raise HTTPException(404, "unknown_session")
+        raise HTTPException(404, "This session no longer exists. Ask your instructor for a new link.")
     return sid
 
 
@@ -235,7 +235,7 @@ async def create_session(body: dict):
 @app.delete("/api/sessions/{session_id}")
 async def delete_session(session_id: str, request: Request):
     if session_id not in sessions:
-        return JSONResponse({"error": "session not found"}, status_code=404)
+        return JSONResponse({"error": "This session no longer exists."}, status_code=404)
     require_owner(request, session_id)
     if sessions[session_id]["phase"] == "playing":
         return conflict("You cannot delete a session while a game is running.")

@@ -1,25 +1,29 @@
 // The animated supply-chain game board.
 // Classic script: functions are global so inline onclick handlers can call them.
 
-// ═══ GAME BOARD — Full SVG simulation ═══
-
-function toggleFullscreen() {
-    const b = document.getElementById('gameBoard');
-    b.classList.toggle('fullscreen');
-    const isFs = b.classList.contains('fullscreen');
-    b.querySelector('.fullscreen-btn').textContent = isFs ? '✕ Exit Fullscreen (ESC)' : '⛶ Fullscreen';
-    document.body.style.overflow = isFs ? 'hidden' : '';
+// Full screen shows the board alone; Esc or the button ends it.
+function setFullscreen(on) {
+    const board = document.getElementById('gameBoard');
+    if (!board) return;
+    board.classList.toggle('fullscreen', on);
+    document.getElementById('fullscreenBtn').textContent = on ? 'Exit full screen (Esc)' : 'Full screen';
+    document.body.style.overflow = on ? 'hidden' : '';
 }
 
-// ESC key exits fullscreen
+function toggleFullscreen() {
+    setFullscreen(!document.getElementById('gameBoard').classList.contains('fullscreen'));
+}
+
+function exitFullscreen() {
+    const board = document.getElementById('gameBoard');
+    if (board && board.classList.contains('fullscreen')) setFullscreen(false);
+}
+
 document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-        const b = document.getElementById('gameBoard');
-        if (b && b.classList.contains('fullscreen')) toggleFullscreen();
-    }
+    if (e.key === 'Escape') exitFullscreen();
 });
 
-// ═══ Z3f GAME BOARD — update static SVG elements dynamically ═══
+// ═══ The board: static SVG buildings, cards, trucks and week badge drawn from the data ═══
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const XHTML_NS = 'http://www.w3.org/1999/xhtml';
@@ -90,121 +94,68 @@ function animateTrucksIn() {
 // Cache pipeline data for truck rendering during animation
 let _cachedTruckData = null;
 
+// One truck at fraction `frac` of a road, carrying `units`, with an upright label.
+function drawTruck(trucksG, labelsG, path, frac, units) {
+    const pathLen = path.getTotalLength();
+    const clamped = Math.max(0.001, Math.min(0.999, frac));
+    const pt = path.getPointAtLength(pathLen * clamped);
+    const pt2 = path.getPointAtLength(Math.min(pathLen, pathLen * clamped + 0.6));
+    const angle = Math.atan2(pt2.y - pt.y, pt2.x - pt.x) * 180 / Math.PI;
+    // Keep trucks right side up: mirror them when they drive to the left.
+    const leftward = angle > 90 || angle < -90;
+    let displayAngle = leftward ? angle + 180 : angle;
+    if (displayAngle > 180) displayAngle -= 360;
+
+    const g = document.createElementNS(SVG_NS, 'g');
+    g.setAttribute('transform',
+        `translate(${pt.x.toFixed(2)},${pt.y.toFixed(2)}) rotate(${displayAngle.toFixed(2)}) scale(${leftward ? -1 : 1},1)`);
+    g.setAttribute('filter', 'url(#truckShadow)');
+    const use = document.createElementNS(SVG_NS, 'use');
+    use.setAttribute('href', '#truck');
+    use.setAttribute('x', -TRUCK_W / 2);
+    use.setAttribute('y', -TRUCK_H / 2);
+    use.setAttribute('width', TRUCK_W);
+    use.setAttribute('height', TRUCK_H);
+    g.appendChild(use);
+    trucksG.appendChild(g);
+
+    const label = document.createElementNS(SVG_NS, 'g');
+    label.setAttribute('transform', `translate(${pt.x.toFixed(2)},${(pt.y - 38).toFixed(2)})`);
+    const bg = document.createElementNS(SVG_NS, 'rect');
+    bg.setAttribute('x', '-15'); bg.setAttribute('y', '-11');
+    bg.setAttribute('width', '30'); bg.setAttribute('height', '17');
+    bg.setAttribute('rx', '4');
+    bg.setAttribute('class', 'truck-label-bg');
+    label.appendChild(bg);
+    const txt = document.createElementNS(SVG_NS, 'text');
+    txt.setAttribute('x', '0'); txt.setAttribute('y', '2');
+    txt.setAttribute('class', 'truck-label');
+    txt.textContent = units;
+    label.appendChild(txt);
+    labelsG.appendChild(label);
+}
+
 function _renderTrucksAtProgress(progress) {
     if (!_cachedTruckData) return;
     const { segments, customerShipped } = _cachedTruckData;
-
     const trucksG = document.getElementById('trucks');
     const labelsG = document.getElementById('truck-labels');
     if (!trucksG || !labelsG) return;
     trucksG.textContent = '';
     labelsG.textContent = '';
 
-    // Render trucks on segments 0-2
+    // One truck per week of transit on the three roads between the stages.
     segments.forEach(seg => {
         const path = document.getElementById(seg.pathId);
+        const slots = seg.pipelineDetail || [];
         if (!path) return;
-        const pathLen = path.getTotalLength();
-        const pipeArr = seg.pipelineDetail || [];
-        const slotCount = pipeArr.length;
-        if (slotCount === 0) return;
-
-        pipeArr.forEach((units, slotIdx) => {
-            const frac = (slotIdx + progress) / slotCount;
-            const clamped = Math.max(0.001, Math.min(0.999, frac));
-
-            const pt = path.getPointAtLength(pathLen * clamped);
-            const aheadLen = Math.min(pathLen, pathLen * clamped + 0.6);
-            const pt2 = path.getPointAtLength(aheadLen);
-            let angle = Math.atan2(pt2.y - pt.y, pt2.x - pt.x) * 180 / Math.PI;
-
-            // Keep trucks right-side up with horizontal flip for leftward movement
-            let displayAngle = angle;
-            let flipX = 1;
-            if (angle > 90 || angle < -90) {
-                displayAngle = angle + 180;
-                if (displayAngle > 180) displayAngle -= 360;
-                flipX = -1;
-            }
-
-            // Truck element
-            const g = document.createElementNS(SVG_NS, 'g');
-            g.setAttribute('transform',
-                `translate(${pt.x.toFixed(2)},${pt.y.toFixed(2)}) rotate(${displayAngle.toFixed(2)}) scale(${flipX},1)`);
-            g.setAttribute('filter', 'url(#truckShadow)');
-            const use = document.createElementNS(SVG_NS, 'use');
-            use.setAttribute('href', '#truck');
-            use.setAttribute('x', -TRUCK_W / 2);
-            use.setAttribute('y', -TRUCK_H / 2);
-            use.setAttribute('width', TRUCK_W);
-            use.setAttribute('height', TRUCK_H);
-            g.appendChild(use);
-            trucksG.appendChild(g);
-
-            // Label in screen-space (always upright)
-            const lblG = document.createElementNS(SVG_NS, 'g');
-            lblG.setAttribute('transform', `translate(${pt.x.toFixed(2)},${(pt.y - 38).toFixed(2)})`);
-            const bg = document.createElementNS(SVG_NS, 'rect');
-            bg.setAttribute('x', '-15'); bg.setAttribute('y', '-11');
-            bg.setAttribute('width', '30'); bg.setAttribute('height', '17');
-            bg.setAttribute('rx', '4');
-            bg.setAttribute('class', 'truck-label-bg');
-            lblG.appendChild(bg);
-            const txt = document.createElementNS(SVG_NS, 'text');
-            txt.setAttribute('x', '0'); txt.setAttribute('y', '2');
-            txt.setAttribute('class', 'truck-label');
-            txt.textContent = units;
-            lblG.appendChild(txt);
-            labelsG.appendChild(lblG);
-        });
+        slots.forEach((units, slot) => drawTruck(trucksG, labelsG, path, (slot + progress) / slots.length, units));
     });
 
-    // Seg 3: Customer exit - single truck with Retailer's shipped amount
-    if (customerShipped != null) {
-        const path = document.getElementById('segPath-3');
-        if (path) {
-            const pathLen = path.getTotalLength();
-            const clamped = Math.max(0.001, Math.min(0.999, progress * 0.8 + 0.1));
-            const pt = path.getPointAtLength(pathLen * clamped);
-            const aheadLen = Math.min(pathLen, pathLen * clamped + 0.6);
-            const pt2 = path.getPointAtLength(aheadLen);
-            let angle = Math.atan2(pt2.y - pt.y, pt2.x - pt.x) * 180 / Math.PI;
-            let displayAngle = angle;
-            let flipX = 1;
-            if (angle > 90 || angle < -90) {
-                displayAngle = angle + 180;
-                if (displayAngle > 180) displayAngle -= 360;
-                flipX = -1;
-            }
-
-            const g = document.createElementNS(SVG_NS, 'g');
-            g.setAttribute('transform',
-                `translate(${pt.x.toFixed(2)},${pt.y.toFixed(2)}) rotate(${displayAngle.toFixed(2)}) scale(${flipX},1)`);
-            g.setAttribute('filter', 'url(#truckShadow)');
-            const use = document.createElementNS(SVG_NS, 'use');
-            use.setAttribute('href', '#truck');
-            use.setAttribute('x', -TRUCK_W / 2);
-            use.setAttribute('y', -TRUCK_H / 2);
-            use.setAttribute('width', TRUCK_W);
-            use.setAttribute('height', TRUCK_H);
-            g.appendChild(use);
-            trucksG.appendChild(g);
-
-            const lblG = document.createElementNS(SVG_NS, 'g');
-            lblG.setAttribute('transform', `translate(${pt.x.toFixed(2)},${(pt.y - 38).toFixed(2)})`);
-            const bg = document.createElementNS(SVG_NS, 'rect');
-            bg.setAttribute('x', '-15'); bg.setAttribute('y', '-11');
-            bg.setAttribute('width', '30'); bg.setAttribute('height', '17');
-            bg.setAttribute('rx', '4');
-            bg.setAttribute('class', 'truck-label-bg');
-            lblG.appendChild(bg);
-            const txt = document.createElementNS(SVG_NS, 'text');
-            txt.setAttribute('x', '0'); txt.setAttribute('y', '2');
-            txt.setAttribute('class', 'truck-label');
-            txt.textContent = customerShipped;
-            lblG.appendChild(txt);
-            labelsG.appendChild(lblG);
-        }
+    // The Retailer's shipment to the customers.
+    const customerPath = document.getElementById('segPath-3');
+    if (customerShipped != null && customerPath) {
+        drawTruck(trucksG, labelsG, customerPath, progress * 0.8 + 0.1, customerShipped);
     }
 }
 

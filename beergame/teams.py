@@ -78,7 +78,7 @@ def role_blocks(size: int) -> list[list[str]]:
     return blocks
 
 
-def _the(roles: list[str]) -> str:
+def the_roles(roles: list[str]) -> str:
     """'the Retailer', 'the Retailer and the Factory', 'the Retailer, the ... and the Factory'."""
     named = [f"the {role}" for role in roles]
     return named[0] if len(named) == 1 else f"{', '.join(named[:-1])} and {named[-1]}"
@@ -90,13 +90,13 @@ def _teams(count: int) -> str:
 
 def _mixed_plan_note(sizes: list[int], human_roles: list[str]) -> str:
     ai_roles = [role for role in ROLES if role not in human_roles]
-    note = f"{_teams(len(sizes))}. Students play {_the(human_roles)}; AI agents play {_the(ai_roles)}."
+    note = f"{_teams(len(sizes))}. Students play {the_roles(human_roles)}; AI agents play {the_roles(ai_roles)}."
     short = sizes[-1]
     if short < len(human_roles):
         filled_by_ai = human_roles[short:]
         verb = "is" if len(filled_by_ai) == 1 else "are"
         note += (f" The last team has only {short} student{'s' if short != 1 else ''}, so "
-                 f"{_the(filled_by_ai)} there {verb} played by AI as well.")
+                 f"{the_roles(filled_by_ai)} there {verb} played by AI as well.")
     return note
 
 

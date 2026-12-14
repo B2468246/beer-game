@@ -131,9 +131,6 @@ function handleWSMessage(msg) {
             closeOrderForms();
             handleRoundComplete(msg);
             break;
-        case 'player_unlocked':
-            // No-op for other clients; the unlocking student already navigates locally.
-            break;
         case 'game_finished':
             handleGameFinished(msg);
             break;

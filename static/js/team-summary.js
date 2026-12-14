@@ -1,20 +1,9 @@
-// Student: round-by-round team summary and reasoning archive.
+// Student: every game of the own team week by week, and what its AI agents said.
 // Classic script: functions are global so inline onclick handlers can call them.
 
-// ── Student team-summary card (round-by-round, collapsible) ──
-function toggleStudentTeamSummary() {
-    const body = document.getElementById('studentTeamSummaryBody');
-    const arrow = document.getElementById('studentTeamSummaryToggle');
-    if (!body) return;
-    const open = body.style.display !== 'none';
-    body.style.display = open ? 'none' : '';
-    if (arrow) arrow.innerHTML = open ? '&#9656;' : '&#9662;';
-}
-
-// Pending chart draws, keyed by game-group id. Filled by
-// renderStudentTeamSummary; drained by toggleGameGroup on expand so
-// canvases only draw once they have real layout dimensions.
-window.__pendingTeamCharts = window.__pendingTeamCharts || {};
+// Charts of a game group, drawn when the group is first opened (a hidden canvas has
+// no size): {groupId: {roleData, team}}.
+const pendingTeamCharts = {};
 
 function renderStudentTeamSummary(games) {
     const body = document.getElementById('studentTeamSummaryBody');
@@ -22,16 +11,17 @@ function renderStudentTeamSummary(games) {
     body.innerHTML = games.filter(g => g.team)
         .map(g => renderGameGroup('team', g.gameNum, renderTeamGameInner(g.gameNum, g.team)))
         .join('');
-    // Charts are drawn when the game group is opened (hidden canvases have no size).
     games.forEach(g => {
-        if (g.team) window.__pendingTeamCharts[`team-game-${g.gameNum}`] = { roleData: g.roleData, team: g.team };
+        if (g.team) pendingTeamCharts[`team-game-${g.gameNum}`] = { roleData: g.roleData, team: g.team };
     });
 }
 
-const ROLE_COLORS = { Retailer: '#FF7043', Wholesaler: '#66BB6A', Distributor: '#42A5F5', Factory: '#AB47BC' };
+// Line colors of the four stages, dark enough to read on white.
+const ROLE_COLORS = { Retailer: '#C4501F', Wholesaler: '#2E7D32', Distributor: '#1565C0', Factory: '#7B1FA2' };
+const CUSTOMER_COLOR = '#5F6B76';
 
 function roleLegendHtml() {
-    return ROLES.map(r => `<div class="chart-legend-item"><div class="chart-legend-dot" style="background:${ROLE_COLORS[r]}"></div> ${r}</div>`).join('');
+    return ROLES.map(r => `<div class="chart-legend-item"><span class="chart-legend-dot" style="background:${ROLE_COLORS[r]}"></span> ${r}</div>`).join('');
 }
 
 function renderTeamGameInner(gameNum, team) {
@@ -48,28 +38,27 @@ function renderTeamGameInner(gameNum, team) {
         <div class="charts-row">
             <div class="chart-container">
                 <h3>Orders of every stage</h3>
-                <canvas id="chartTeamOrders-g${gameNum}" class="chart-canvas"></canvas>
+                <canvas id="chartTeamOrders-g${gameNum}" class="chart-canvas" role="img"
+                        aria-label="Line chart of the orders of every stage and the customer demand, by week. The tables below have the same numbers."></canvas>
                 <div class="chart-legend">${roleLegendHtml()}
-                    <div class="chart-legend-item"><div class="chart-legend-dot" style="background:#7F8C8D"></div> Customer demand</div>
+                    <div class="chart-legend-item"><span class="chart-legend-dot" style="background:${CUSTOMER_COLOR}"></span> Customer demand</div>
                 </div>
             </div>
             <div class="chart-container">
                 <h3>Cost so far per role</h3>
-                <canvas id="chartTeamRoles-g${gameNum}" class="chart-canvas"></canvas>
+                <canvas id="chartTeamRoles-g${gameNum}" class="chart-canvas" role="img"
+                        aria-label="Line chart of the cost so far of every stage, by week. The tables below have the same numbers."></canvas>
                 <div class="chart-legend">${roleLegendHtml()}</div>
             </div>
         </div>
 
-        <div class="chart-container mt-16">
+        <div class="chart-container">
             <h3>Bullwhip effect per stage</h3>
-            <p class="text-muted" style="font-size:12px;margin-bottom:8px">
-                Variance of the stage's orders divided by the variance of customer demand over the game.
-                1 means no amplification; n/a when customer demand did not vary.
-            </p>
-            <canvas id="chartBullwhip-g${gameNum}" class="chart-canvas" style="height:180px"></canvas>
+            <canvas id="chartBullwhip-g${gameNum}" class="chart-canvas short" role="img"
+                    aria-label="Bar chart of the bullwhip ratio of every stage: ${ROLES.map(r => `${r} ${bullwhipText(team, r)}`).join(', ')}"></canvas>
         </div>
 
-        <div class="card mt-16" style="box-shadow:none;border:1px solid var(--border)">
+        <div class="team-box">
             <h3>Team overview</h3>
             <div class="mt-8">${overview}</div>
         </div>
@@ -78,13 +67,18 @@ function renderTeamGameInner(gameNum, team) {
     `;
 }
 
+function bullwhipText(team, role) {
+    const seat = team.roles.find(r => r.role === role);
+    return seat && seat.bullwhip != null ? seat.bullwhip.toFixed(2) : 'n/a';
+}
+
 function drawTeamChartsForGame(gameNum, roleData, team) {
     if (!roleData) return;
     const weeks = Math.max(...ROLES.map(r => (roleData[r] || []).length), 0);
     const customer = (roleData.Retailer || []).map(r => r.demand);
     drawLineChart(`chartTeamOrders-g${gameNum}`, [
         ...ROLES.map(r => ({ data: (roleData[r] || []).map(x => x.order), color: ROLE_COLORS[r] })),
-        { data: customer, color: '#7F8C8D' },
+        { data: customer, color: CUSTOMER_COLOR },
     ], weeks);
     drawLineChart(`chartTeamRoles-g${gameNum}`,
         ROLES.map(r => ({ data: (roleData[r] || []).map(x => x.cumulative_cost), color: ROLE_COLORS[r] })),
@@ -118,15 +112,6 @@ function renderTeamSummaryTables(team) {
     }).join('');
 }
 
-function toggleReasoningArchive() {
-    const body = document.getElementById('reasoningArchiveBody');
-    const arrow = document.getElementById('reasoningArchiveToggle');
-    if (!body) return;
-    const open = body.style.display !== 'none';
-    body.style.display = open ? 'none' : '';
-    if (arrow) arrow.innerHTML = open ? '&#9656;' : '&#9662;';
-}
-
 // What each AI agent said, week by week. Hidden when no seat was played by an agent.
 function renderReasoningArchive(games) {
     const card = document.getElementById('reasoningArchiveCard');
@@ -153,30 +138,25 @@ function reasoningForGame(roleData, gameNum) {
     return inner ? renderGameGroup('reas', gameNum, inner) : '';
 }
 
-// ── Game-level collapsible group (shared by reasoning archive + team summary) ──
+// ── One collapsible block per game (team summary and reasoning archive) ──
 function renderGameGroup(prefix, gameNum, innerHtml) {
     const gid = `${prefix}-game-${gameNum}`;
     return `<div class="game-group">
-        <div class="game-group-head" onclick="toggleGameGroup('${gid}')">
+        <button class="game-group-head" aria-expanded="false" onclick="toggleGameGroup(this, '${gid}')">
             <strong>Game ${gameNum}</strong>
-            <span class="overview-toggle" id="${gid}-tog">▸</span>
-        </div>
-        <div class="game-group-body" id="${gid}-body" style="display:none">${innerHtml}</div>
+            <span class="disclosure-mark" aria-hidden="true"></span>
+        </button>
+        <div class="game-group-body" hidden>${innerHtml}</div>
     </div>`;
 }
 
-function toggleGameGroup(gid) {
-    const b = document.getElementById(`${gid}-body`);
-    const t = document.getElementById(`${gid}-tog`);
-    if (!b) return;
-    const open = b.style.display !== 'none';
-    b.style.display = open ? 'none' : '';
-    if (t) t.textContent = open ? '▸' : '▾';
-    // Draw the team charts the first time the group is expanded. Canvases
-    // need real layout dimensions, so this must happen AFTER display flips.
-    if (!open && window.__pendingTeamCharts && window.__pendingTeamCharts[gid]) {
-        const p = window.__pendingTeamCharts[gid];
+// The team charts are drawn the first time a game group is opened.
+function toggleGameGroup(button, gid) {
+    const opened = toggleNext(button);
+    const pending = pendingTeamCharts[gid];
+    if (opened && pending) {
+        delete pendingTeamCharts[gid];
         const gameNum = parseInt(gid.split('-').pop(), 10);
-        requestAnimationFrame(() => drawTeamChartsForGame(gameNum, p.roleData, p.team));
+        requestAnimationFrame(() => drawTeamChartsForGame(gameNum, pending.roleData, pending.team));
     }
 }

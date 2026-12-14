@@ -19,6 +19,7 @@ from typing import Callable, Optional
 from . import access, agents
 from .access import Viewer
 from .config import RETAILER, ROLES
+from .guide import student_guide
 from .results import (compute_prizes, get_teams_summary, player_standings, seat_player_name,
                       teams_overview)
 from .store import state
@@ -248,6 +249,8 @@ def state_for(viewer: Viewer) -> dict:
         "paused": bool(state.get("pause")),
         "progress": progress_counts(),
         "prizes": prizes(),
+        # The students' guide for the current settings (the instructor can preview it).
+        "guide": student_guide(state["settings"]),
     }
     if viewer.is_instructor:
         return {

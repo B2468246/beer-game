@@ -33,7 +33,8 @@ and the same week loop; they differ only in who decides each seat's order.
 | `beergame/results.py` | Team summaries per game (cost and bullwhip per role), standings of players across games, prizes, the game archive. |
 | `beergame/export.py` | CSV export of every game of the session, with the same figures as the order form. |
 | `beergame/teams.py` | Team sizes and roles (teams of four or three with neighboring roles; in the mixed mode one student per human role, the last team possibly short) and who decides each seat (`seat_controllers`). |
-| `static/` | The single-page front end (`index.html`, `js/`, `css/`) and the in-app guides. |
+| `beergame/guide.py` | The students' guide, written from the session's settings and play mode (`student_guide`). |
+| `static/` | The single-page front end (`index.html`, `js/`, `css/`). |
 
 ## Access and limits
 
@@ -71,6 +72,17 @@ In the mixed mode a student's team overview (`controllers`) and team summary
 (`views.partners_hidden`), a student's team overview lists only their own seats and the
 other seats carry only their role names (no name, no controller, members only the
 student), until the game is over; then the results show who played each seat.
+**The guide.** `guide.student_guide(settings)` writes the rules for the live settings:
+the chain and who plays it in the play mode, the steps of a week, the delays (the same
+sentences `prompts.delay_text` gives the agents), the start, the figures of the order
+form, who sees what, the costs (`prompts.cost_text`), the horizon only when it is shown,
+and how orders or instructions are given. It holds no strategy advice; a short neutral
+note on the bullwhip effect comes only with the results. `/api/state` carries it as
+`guide` for students and the instructor; the browser shows it before a student's first
+design or playing screen (once per tab, session and play mode), from the "How the game
+works" button, and to the instructor as a preview in the lobby. The text is plain:
+the browser sets it with `textContent`.
+
 `views.message_for` filters every broadcast the same way; message types not listed in
 `STUDENT_MESSAGES` (for example settings) never reach students. Game metadata, AI usage
 and pause reasons are for the instructor only.

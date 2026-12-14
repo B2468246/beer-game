@@ -1,7 +1,7 @@
 // Instructor: live leaderboard, results, prizes and post-game controls.
 // Classic script: functions are global so inline onclick handlers can call them.
 
-// ── Professor: Playing ─────────────────────────────────
+// ── Instructor: playing ─────────────────────────────────
 function initPlayingFromState(s) {
     APP.totalRounds = s.total_rounds;
     renderLeaderboard(s.teams_summary || []);
@@ -113,13 +113,12 @@ function renderLivePanel(live) {
 }
 
 // Instructor: AI calls, tokens and estimated cost of this session, and what is left on
-// the server. Shown in every element with class "ai-usage".
-function renderAiUsage(usage) {
+// the server. Shown in every element with class "ai-usage", unless the session has made
+// no AI calls and plays the human mode or cannot use AI agents.
+function renderAiUsage(usage = APP.aiUsage) {
     if (!usage || APP.isStudent) return;
-    if (APP.ai && !APP.ai.available && usage.session.calls === 0) {
-        document.querySelectorAll('.ai-usage').forEach(el => { el.textContent = ''; });
-        return;
-    }
+    APP.aiUsage = usage;
+    const unused = usage.session.calls === 0 && (APP.playMode === 'human' || (APP.ai && !APP.ai.available));
     const fmt = n => Number(n).toLocaleString('en-US');
     const { session, limits } = usage;
     let text = `AI usage in this session: ${fmt(session.calls)} calls, ` +
@@ -129,7 +128,7 @@ function renderAiUsage(usage) {
     if (limits.budget_usd != null) {
         text += `, $${limits.budget_left_usd.toFixed(2)} of the $${limits.budget_usd.toFixed(2)} budget`;
     }
-    document.querySelectorAll('.ai-usage').forEach(el => { el.textContent = text + '.'; });
+    document.querySelectorAll('.ai-usage').forEach(el => { el.textContent = unused ? '' : `${text}.`; });
 }
 
 // Weeks in which an AI seat could not decide and ordered its incoming order instead.
@@ -175,18 +174,20 @@ function teamRankingHtml(teams) {
         const rolesHtml = team.roles.map(r =>
             `<div class="bar-row">
                 <div class="bar-label"><span class="role-badge ${r.role}">${r.role}</span> <span class="text-muted text-xs">${escapeHtml(r.player_name)}</span>${fallbackBadge(r.rounds)}</div>
-                <div class="bar-track"><div class="bar-fill medium" style="width:${Math.max(r.cost / maxCost * 100, 8)}%">${money(r.cost)}</div></div>
+                <div class="bar-track"><div class="bar-fill" style="width:${Math.max(r.cost / maxCost * 100, 8)}%">${money(r.cost)}</div></div>
             </div>`
         ).join('');
-        return `<button class="leaderboard-item" onclick="this.nextElementSibling.classList.toggle('open')">
-            <div class="lb-rank ${rankClass(i)}">${i + 1}</div>
-            <div class="lb-info">
-                <div class="team-name">${escapeHtml(team.name)}</div>
-                <div class="team-members">${[...new Set(team.roles.map(r => r.player_name))].map(escapeHtml).join(' · ')}</div>
-            </div>
-            <div class="lb-cost">${money(team.total_cost)}<span class="unit">team cost</span></div>
-        </button>
-        <div class="lb-details"><div class="bar-chart">${rolesHtml}</div></div>`;
+        return `<div class="ranking-entry">
+            <button class="leaderboard-item" aria-expanded="false" onclick="toggleNext(this)">
+                <span class="lb-rank ${rankClass(i)}">${i + 1}</span>
+                <span class="lb-info">
+                    <span class="team-name">${escapeHtml(team.name)}</span>
+                    <span class="team-members">${[...new Set(team.roles.map(r => r.player_name))].map(escapeHtml).join(' · ')}</span>
+                </span>
+                <span class="lb-cost">${money(team.total_cost)}<span class="unit">team cost</span></span>
+            </button>
+            <div class="lb-details" hidden><div class="bar-chart">${rolesHtml}</div></div>
+        </div>`;
     }).join('');
 }
 
@@ -240,11 +241,15 @@ function renderStandings(standings, gameNum, containerId, cardId) {
         </tbody></table>`;
 }
 
-// ── Professor: Results ─────────────────────────────────
+// ── Instructor and student: results ────────────────────
+// What the bullwhip effect is, shown only with the results of a finished game.
+const BULLWHIP_NOTE = 'In many supply chains, orders vary more the further a stage is from the ' +
+    'customers. This is called the bullwhip effect. The ratio is the variance of a stage\'s orders ' +
+    'divided by the variance of customer demand over the game: 1 means the orders varied as much ' +
+    'as customer demand, more than 1 means they varied more. n/a means customer demand did not vary.';
+
 function bullwhipCell(value) {
-    return value == null
-        ? '<span class="text-muted" title="Customer demand did not vary, so the ratio is not defined">n/a</span>'
-        : value.toFixed(2);
+    return value == null ? '<span class="text-muted">n/a</span>' : value.toFixed(2);
 }
 
 function renderBullwhip(teams, containerId, cardId) {
@@ -256,6 +261,7 @@ function renderBullwhip(teams, containerId, cardId) {
         return `<tr><td>${escapeHtml(team.name)}</td>${ROLES.map(role => `<td>${bullwhipCell(byRole[role])}</td>`).join('')}</tr>`;
     }).join('');
     if (!rows) { card.style.display = 'none'; return; }
+    card.querySelector('.bullwhip-note').textContent = BULLWHIP_NOTE;
     body.innerHTML = `<table class="data-table">
         <thead><tr><th>Team</th>${ROLES.map(r => `<th><span class="role-badge ${r}">${r}</span></th>`).join('')}</tr></thead>
         <tbody>${rows}</tbody></table>`;
@@ -341,17 +347,14 @@ function showGameOverPeek(team) {
         body.innerHTML = '<p class="text-muted">The results are ready.</p>';
     } else {
         const roleLines = team.roles.map(r =>
-            `<div class="flex justify-between" style="padding:4px 0">
+            `<div class="team-cost-row">
                 <span><span class="role-badge ${r.role}">${r.role}</span> ${escapeHtml(r.player_name)}</span>
-                <strong>${money(r.cost)}</strong>
+                <span class="cost-cell">${money(r.cost)}</span>
             </div>`
         ).join('');
         body.innerHTML = `
-            <div style="font-size:15px;margin-bottom:10px">
-                <strong>${escapeHtml(team.name)}</strong>: total cost
-                <strong style="font-size:20px">${money(team.total_cost)}</strong>
-            </div>
             ${roleLines}
+            <div class="team-cost-total"><span>${escapeHtml(team.name)}: team cost</span><span class="value">${money(team.total_cost)}</span></div>
             <p class="text-muted text-sm mt-12">The next screen shows the ranking and every week of your team.</p>
         `;
     }
@@ -374,9 +377,10 @@ async function newGame() {
 }
 async function kickAllPlayers() {
     const count = document.querySelectorAll('#playerList .player-chip').length;
+    const players = count === 1 ? 'the 1 player' : `all ${count} players`;
     const msg = count > 0
-        ? `This will remove all ${count} player(s) and clear the session.\n\nType RESET to confirm:`
-        : `This will clear the session.\n\nType RESET to confirm:`;
+        ? `This removes ${players} and clears the session.\n\nType RESET to confirm:`
+        : 'This clears the session.\n\nType RESET to confirm:';
     const answer = prompt(msg);
     if (answer !== 'RESET') return;
     const r = await api('/api/kick-all', {});

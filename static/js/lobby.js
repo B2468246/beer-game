@@ -1,13 +1,18 @@
 // Lobby, settings, starting a game and design-phase progress.
 // Classic script: functions are global so inline onclick handlers can call them.
 
+// The join link uses the address this page was opened with; "localhost" works only on
+// this computer, so the instructor is told how to reach it from other devices.
 function initLobby() {
     if (!APP.sessionId) return;
     const url = `${location.origin}/?join=true&s=${encodeURIComponent(APP.sessionId)}`;
     document.getElementById('joinUrl').textContent = url;
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+    document.getElementById('joinLinkLocalNote').style.display = local ? '' : 'none';
 }
 
 function initLobbyFromState(s) {
+    APP.guide = s.guide;
     initLobby();
     applySettings(s.settings);
     const players = {};
@@ -35,9 +40,27 @@ function applySettings(settings) {
     setPlayMode(settings.play_mode, true);
 }
 
-function copyJoinLink() {
-    const url = document.getElementById('joinUrl').textContent;
-    navigator.clipboard.writeText(url);
+async function copyJoinLink() {
+    const button = document.getElementById('copyJoinBtn');
+    try {
+        await navigator.clipboard.writeText(document.getElementById('joinUrl').textContent);
+        button.textContent = 'Copied';
+    } catch (e) {
+        button.textContent = 'Select the link to copy it';
+    }
+    setTimeout(() => { button.textContent = 'Copy link'; }, 2000);
+}
+
+// What students will read before they play, written by the server from the settings.
+async function previewGuide() {
+    const s = await fetchState();
+    if (s.error) { alert(s.error); return; }
+    renderGuide(document.getElementById('guidePreviewBody'), s.guide);
+    document.getElementById('guidePreviewModal').style.display = '';
+}
+
+function closeGuidePreview() {
+    document.getElementById('guidePreviewModal').style.display = 'none';
 }
 
 // Instructor: the names in the lobby. Students only get the count.
@@ -60,9 +83,7 @@ function updatePlayerList(players, count) {
 
     // Student waiting screen
     const wc = document.getElementById('waitingPlayerCount');
-    if (wc) wc.textContent = count;
-    const jc = document.getElementById('joinPlayerCount');
-    if (jc) jc.textContent = `${count} player${count !== 1 ? 's' : ''} joined`;
+    if (wc) wc.textContent = count === 1 ? 'You are the only player so far.' : `${count} players have joined.`;
 }
 
 // ── Settings ───────────────────────────────────────────
@@ -80,6 +101,7 @@ function setPlayMode(mode, fromServer) {
     }
     document.getElementById('playModeHint').textContent = aiAvailable ? '' : APP.ai.reason;
     document.getElementById('mixedOptions').style.display = mode === 'mixed' ? '' : 'none';
+    renderAiUsage();
     if (!fromServer) updateSetting('play_mode', mode);
 }
 
@@ -125,7 +147,7 @@ function updateDemandType(val) {
     updateSetting('demand_type', val);
 }
 
-// ── Professor: Start / Begin ───────────────────────────
+// ── Instructor: start and begin ───────────────────────────
 async function startGame() {
     const result = await api('/api/start', {});
     if (result.error) { alert(result.error); return; }
@@ -152,30 +174,29 @@ function renderTeamsOverview(teams) {
     container.innerHTML = teams.map(team => {
         const controllers = team.controllers || {};
         const aiSeats = ROLES.filter(role => controllers[role] === 'ai' && !team.role_map[role]);
-        const members = team.members.map(m =>
-            `<span class="role-badge ${m.roles[0]}">${m.roles.join(', ')}</span> ${escapeHtml(m.name)}`
-        ).concat(aiSeats.map(role => `<span class="role-badge ${role}">${role}</span> AI agent`)
-        ).join('<br>');
-        return `<div class="card" style="box-shadow:none;border:1px solid var(--border);padding:16px;margin-bottom:8px">
-            <strong>${escapeHtml(team.name)}</strong><br><div class="text-sm mt-8">${members}</div>
+        const members = team.members.map(m => `<div class="mt-4">${roleBadges(m.roles)} ${escapeHtml(m.name)}</div>`)
+            .concat(aiSeats.map(role => `<div class="mt-4">${roleBadges([role])} AI agent</div>`))
+            .join('');
+        return `<div class="team-box">
+            <strong>${escapeHtml(team.name)}</strong><div class="text-sm">${members}</div>
         </div>`;
     }).join('');
 }
 
 function updateLockInProgress(locked, total) {
     APP.lockedIn = { locked, total };
-    document.getElementById('lockInProgress').textContent = `Agents locked in: ${locked} / ${total}`;
+    document.getElementById('lockInProgress').textContent = `Instructions locked in: ${locked} of ${total}`;
     document.getElementById('lockInBar').style.width = total > 0 ? `${(locked/total)*100}%` : '0%';
 
     const lw = document.getElementById('lockWaitProgress');
-    if (lw) lw.textContent = `${locked} / ${total} locked in`;
+    if (lw) lw.textContent = `${locked} of ${total} players locked in`;
 }
 
 function updateReadyProgress(ready, total) {
     const rp = document.getElementById('readyProgress');
-    if (rp) rp.textContent = `${ready} / ${total} ready`;
+    if (rp) rp.textContent = `${ready} of ${total} players ready`;
     const prp = document.getElementById('profReadyProgress');
-    if (prp) prp.textContent = `Ready to start: ${ready} / ${total}`;
+    if (prp) prp.textContent = `Ready: ${ready} of ${total}`;
 }
 
 async function unlockStrategies() {

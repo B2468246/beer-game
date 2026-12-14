@@ -32,13 +32,7 @@ async function joinGame() {
 
 function updateGamesRemaining(player, s) {
     const el = document.getElementById('gamesRemainingInfo');
-    if (!el || !player) return;
-    const max = (s.settings && (s.settings.total_games ?? s.settings.max_games_per_player)) || 0;
-    const played = player.games_played || 0;
-    const remaining = player.games_remaining != null ? player.games_remaining : Math.max(0, max - played);
-    if (max > 0) {
-        el.textContent = `Games remaining: ${remaining} of ${max}`;
-    }
+    if (el && player) el.textContent = `${player.games_remaining} of ${s.settings.total_games} games left in this session.`;
 }
 
 // After a reconnect or a phase change: show the session as the server has it now.
@@ -57,9 +51,11 @@ function handleReconnect(s) {
     APP.roles = player.roles || [];
     if (!APP.roles.includes(APP.activeRole)) APP.activeRole = APP.roles[0] || null;
     APP.totalRounds = s.total_rounds;
+    APP.guide = s.guide;
     if (s.settings && s.settings.play_mode) APP.playMode = s.settings.play_mode;
     const team = s.teams.find(t => t.members.some(m => m.id === APP.playerId));
     APP.teamId = team ? team.id : null;
+    APP.teamName = team ? team.name : '';
 
     document.getElementById('welcomeName').textContent = APP.playerName;
     updateGamesRemaining(player, s);
@@ -68,7 +64,7 @@ function handleReconnect(s) {
     document.getElementById('aiPartnerNote').textContent = aiPartnerNote(team);
     if (s.phase !== 'finished') document.getElementById('gameOverPeekModal').style.display = 'none';
 
-    // Without a design step (human mode) the design phase lasts only a moment.
+    // Without a design step (human modes) the design phase lasts only a moment.
     if (s.phase === 'lobby' || (s.phase === 'designing' && APP.playMode !== 'ai')) {
         showPhaseScreen('screen-student-waiting');
     }
@@ -78,8 +74,7 @@ function handleReconnect(s) {
             initDesigningFromState(s);
         } else if (team) {
             buildDesignScreen(team, player.custom_prompts || {});
-            if (guideShown.ai) showPhaseScreen('screen-student-design');
-            else showGuide('ai', 'screen-student-design', resyncStudent);
+            showPhaseScreen('screen-student-design');
         }
     }
     else if (s.phase === 'playing') {
@@ -99,10 +94,15 @@ function handleReconnect(s) {
     }
 }
 
-// While the guide is open, the screens behind it are only updated; closing the guide
+// Screens where a student needs the rules: the guide comes first, once per session and mode.
+const GUIDED_SCREENS = new Set(['screen-student-design', 'screen-student-playing']);
+
+// While the guide is open, the screen behind it is only updated; closing the guide
 // shows the current one.
 function showPhaseScreen(id) {
-    if (!guidePendingScreen) showScreen(id);
+    if (guideOpen()) { guideReturnScreen = id; return; }
+    if (GUIDED_SCREENS.has(id) && !guideSeen()) { openGuide(id); return; }
+    showScreen(id);
 }
 
 // A player with more than one role is told why (small team or the only player).
@@ -129,9 +129,7 @@ function aiPartnerNote(team) {
 // ── Student: a game begins ─────────────────────────────
 function handleStudentGameBegin() {
     closeOrderForms();
-    // Students who place orders (Humans, Humans + AI agents) see the order guide first.
-    if (APP.playMode !== 'ai') showGuide('human', 'screen-student-playing', resyncStudent);
-    else resyncStudent();
+    resyncStudent();
 }
 
 // The design screen: one instructions box per role, filled with the instructions the
@@ -143,18 +141,17 @@ function buildDesignScreen(team, saved) {
         document.querySelectorAll('.strategy-textarea').forEach(t => { typed[t.dataset.role] = t.value; });
     }
     const teammates = team.members.map(m => {
-        const roles = m.roles || [];
-        return `<span class="role-badge ${roles[0]}">${roles.join(', ')}</span> ${escapeHtml(m.name)}${m.id === APP.playerId ? ' (you)' : ''}`;
-    }).join('<br>');
+        return `<div class="mt-4">${roleBadges(m.roles || [])} ${escapeHtml(m.name)}${m.id === APP.playerId ? ' (you)' : ''}</div>`;
+    }).join('');
     document.getElementById('studentTeamInfo').innerHTML =
-        `<h2>${escapeHtml(team.name)}</h2><div class="text-sm mt-8">${teammates}</div>`;
+        `<h2>${escapeHtml(team.name)}</h2><div class="text-sm">${teammates}</div>`;
 
     const pickers = document.getElementById('strategyPickers');
     pickers.innerHTML = APP.roles.map(role => `
         <div class="mb-20">
             <h3><label for="custom-prompt-${role}"><span class="role-badge ${role}">${role}</span> Instructions for your agent</label></h3>
             <p class="hint mt-4 mb-8">Tell your AI agent how to decide its order each week. If you leave this empty, the agent simply aims for the lowest total cost of the team.</p>
-            <textarea id="custom-prompt-${role}" data-role="${role}" class="strategy-textarea" maxlength="${APP.config.limits.max_prompt_chars}" placeholder="e.g. Order exactly what was demanded. / Keep a safety stock of 5 units above expected demand. / Match the average of the last 3 incoming orders plus 2 extra."></textarea>
+            <textarea id="custom-prompt-${role}" data-role="${role}" class="strategy-textarea" maxlength="${APP.config.limits.max_prompt_chars}" placeholder="How should your agent decide its order each week?"></textarea>
         </div>`).join('');
     for (const role of APP.roles) {
         document.getElementById(`custom-prompt-${role}`).value = typed[role] ?? saved[role] ?? '';
@@ -167,8 +164,9 @@ async function lockIn() {
         custom_prompts[role] = document.getElementById(`custom-prompt-${role}`).value.trim();
     }
     const empty = APP.roles.filter(role => !custom_prompts[role]);
-    if (empty.length && !confirm(`The instructions for the ${empty.join(' and the ')} are empty. ` +
-                                 'That agent will simply aim for the lowest total cost of the team. Lock in anyway?')) {
+    const agents = empty.length === 1 ? 'That agent aims' : 'Those agents aim';
+    if (empty.length && !confirm(`The instructions for ${theRoles(empty)} are empty. ` +
+                                 `${agents} for the lowest total cost of the team. Lock in anyway?`)) {
         return;
     }
     const result = await api('/api/lock-in', { custom_prompts });
@@ -185,6 +183,7 @@ async function lockIn() {
 
 // ── Student: Playing ───────────────────────────────────
 function initStudentPlayingFromState(s) {
+    updatePlayHeader(s.current_round);
     if (s.rounds_data && APP.teamId && s.rounds_data[APP.teamId]) {
         renderStudentRoleData(s.rounds_data[APP.teamId], s.current_round, s.teams_summary);
     }
@@ -221,6 +220,7 @@ function renderOrderForms(requests, week) {
     waiting.style.display = allSubmitted ? '' : 'none';
     forms.querySelectorAll('.human-order-input').forEach(i => { i.disabled = allSubmitted; });
     panel.style.display = '';
+    updatePlayHeader(week);
     // The form replaces the "week in progress" note while the player has to decide.
     const note = document.getElementById('roundProcessingNote');
     if (note) note.style.display = 'none';
@@ -239,21 +239,18 @@ function orderFormHtml(r, typed) {
             <div class="figure-value">${seatValue(key, r.view)}</div>
         </div>`).join('');
     const last = r.last_order != null ? `Last week you ordered ${r.last_order}.` : 'This is your first order.';
-    const verb = r.role === 'Factory' ? 'Units to brew' : 'Your order';
+    const maxOrder = APP.config.limits.max_order;
     const inputId = `human-order-${r.role}`;
     return `<div class="order-form">
-        <div class="flex justify-between items-center mb-8">
-            <span class="role-badge ${r.role}">${r.role}</span>
-            <span class="text-muted text-sm">${escapeHtml(r.team_name)}</span>
-        </div>
+        <div class="order-form-head"><span class="role-badge ${r.role}">${r.role}</span></div>
         <div class="figures">${figures}</div>
-        <div class="form-group mt-12" style="margin-bottom:0">
-            <label for="${inputId}">${verb}</label>
+        <div class="order-entry">
+            <label for="${inputId}">${r.role === 'Factory' ? 'Units to brew' : 'Units to order'}<span class="visually-hidden"> as ${r.role}</span></label>
             <input type="number" id="${inputId}" class="human-order-input" data-role="${r.role}"
-                   inputmode="numeric" min="0" max="${APP.config.limits.max_order}" step="1"
+                   inputmode="numeric" min="0" max="${maxOrder}" step="1" aria-describedby="${inputId}-hint"
                    value="${r.submitted != null ? r.submitted : escapeHtml(typed || '')}"
                    onkeydown="if(event.key==='Enter')submitHumanOrders()">
-            <div class="hint">${last} Whole number from 0 to ${APP.config.limits.max_order}.</div>
+            <span class="hint" id="${inputId}-hint">${last} A whole number from 0 to ${maxOrder}.</span>
         </div>
     </div>`;
 }
@@ -318,10 +315,12 @@ function updateStudentPlaying(msg) {
     renderStudentRoleData(data, msg.round, msg.teams);
 }
 
-function updateStudentRoundProgress(week) {
-    const total = APP.totalRounds;
-    document.getElementById('studentRoundProgress').textContent = weekLabel(week, total);
-    document.getElementById('studentRoundBar').style.width = total ? `${(week / total) * 100}%` : '0%';
+// The line above the order form: the own role(s), the team and the week.
+function updatePlayHeader(week) {
+    const roles = document.getElementById('playRoles');
+    roles.innerHTML = roleBadges(APP.roles);
+    document.getElementById('playTeam').textContent = APP.teamName;
+    document.getElementById('playWeek').textContent = week ? weekLabel(week, APP.totalRounds) : '';
 }
 
 // The weekly history of the active role: the numbers decided on, the order, the week's cost.
@@ -329,20 +328,17 @@ function renderStudentRoleData(roleData, round, teamsSummary) {
     const role = APP.activeRole;
     if (!role || !roleData[role]) return;
 
-    document.getElementById('studentRoleTitle').innerHTML =
-        `<span class="role-badge ${role}">${role}</span> ${escapeHtml(APP.playerName)}`;
-
     if (APP.roles.length > 1) {
         const tabsEl = document.getElementById('roleTabs');
         tabsEl.style.display = 'flex';
         tabsEl.innerHTML = APP.roles.map(r =>
-            `<button class="tab ${r === APP.activeRole ? 'active' : ''}" onclick="switchRole('${r}')">${r}</button>`
+            `<button class="tab" role="tab" aria-selected="${r === APP.activeRole}" onclick="switchRole('${r}')">${r}</button>`
         ).join('');
     }
 
     renderGameBoard(roleData, round, teamsSummary);
     requestAnimationFrame(() => renderCharts(roleData, role));
-    updateStudentRoundProgress(round);
+    updatePlayHeader(APP.openWeek || round);
 
     const fields = seatFields(role);
     const showReasoning = APP.playMode === 'ai';   // the own seats are AI agents
@@ -373,8 +369,8 @@ function orderNote(r) {
 
 function reasoningCell(r) {
     if (!r.reasoning) return '';
-    return `<button class="reasoning-toggle" onclick="this.nextElementSibling.classList.toggle('open')">Show</button>
-        <div class="reasoning-box">${escapeHtml(r.reasoning)}</div>`;
+    return `<button class="link-button" aria-expanded="false" onclick="this.textContent = toggleNext(this) ? 'Hide' : 'Show'">Show</button>
+        <div class="reasoning-box" hidden>${escapeHtml(r.reasoning)}</div>`;
 }
 
 function switchRole(role) {
@@ -393,8 +389,8 @@ function renderStudentResults(teams, gameNum) {
     const myTeam = sorted.find(t => t.id === APP.teamId);
     const rank = myTeam ? sorted.indexOf(myTeam) + 1 : null;
     document.getElementById('studentFinalRank').innerHTML = myTeam ? `
-        <div class="counter">#${rank} of ${sorted.length}</div>
-        <p class="mt-8" style="font-size:18px">${escapeHtml(myTeam.name)}: total cost ${money(myTeam.total_cost)}</p>` : '';
+        <div class="rank-big">Rank ${rank} of ${sorted.length}</div>
+        <p class="lead">${escapeHtml(myTeam.name)}: team cost ${money(myTeam.total_cost)}</p>` : '';
     document.getElementById('studentLeaderboardNote').textContent = `(game ${gameNum})`;
     document.getElementById('studentLeaderboard').innerHTML = sorted.map((team, i) => {
         const isMe = team.id === APP.teamId;
