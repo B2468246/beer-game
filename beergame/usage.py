@@ -8,8 +8,10 @@ Before an AI game starts, its projected calls are reserved against the limits
 (BEERGAME_MAX_AI_CALLS, optional BEERGAME_AI_BUDGET_USD), so games running at the same
 time cannot together exceed them. What is left is released when the game ends.
 
-A call is one request for one seat's decision (the SDK's retries of a failed request
-are part of it). It counts when it is sent and uses up one reserved call:
+A call is one request for one seat's decision. The SDK's retries are part of it; it
+retries only error answers and requests that never left this server, none of them
+billed (agents.no_retry_once_sent). It counts when it is sent and uses up one reserved
+call:
 - the API answers: its tokens are added;
 - the API answers with an error status: nothing was billed, so the call is taken back
   and returns to the reservation (a game paused by such an error can resume);

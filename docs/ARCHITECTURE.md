@@ -377,7 +377,12 @@ raising `PROMPT_VERSION` (v3 since the trucks' loads and the Factory's two figur
 ### Errors
 
 The SDK retries transient errors (3 retries with backoff): 429 without a spend-limit
-code, 5xx, 529, timeouts and connection errors. What still fails is sorted by status and
+code, 5xx, 529, and connection failures before the request left this server (connect
+errors and timeouts, a full connection pool). A timeout or a connection lost after the
+request was sent (a read timeout, a dropped connection) may still be billed, so the SDK
+middleware `agents.no_retry_once_sent` raises it as `SentWithoutAnswer`, which the SDK
+does not retry: one call sends at most one request that may be billed, and that is the
+one the meter books at its worst case. What still fails is sorted by status and
 SDK error class, never by message text (`agents.failure_kind`):
 
 - Fatal (401, 402 billing, 403, the spend-limit 429s, other 4xx such as an unknown model):
@@ -420,7 +425,8 @@ projected cost (average input of the answered calls, the full output cap) would 
 before the results are broadcast (`game_finished` carries the fresh `ai_usage`).
 
 A call counts when it is sent (`UsageMeter.start_call`, inside the semaphore) and uses
-up one reserved call; the SDK's retries belong to that one call. An answer adds its
+up one reserved call; the SDK's retries belong to that one call (they are error answers
+or requests that never left, none of them billed). An answer adds its
 tokens (`finish_call`). An error answer (`anthropic.APIStatusError`) was not billed: the
 call is taken back and returns to the reservation (`refund_call`), so a game paused by
 a rejected key can resume. A call cut off by End game or a shutdown, and a call that

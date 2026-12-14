@@ -200,9 +200,10 @@ environment variables on the service's settings pages instead.
 - **Not deterministic.** The API version that the SDK uses no longer accepts a
   temperature, so the agents sample at the model's default. The same situation can
   give different orders.
-- **Errors.** The SDK retries temporary problems such as rate limits, overload and
-  timeouts. If a call still fails, that seat orders the amount it was ordered that
-  week, and the week is marked as an AI fallback (a badge for the instructor and a
+- **Errors.** The SDK retries temporary problems such as rate limits, overload and a
+  connection that could not be opened. A timeout or a connection lost after the
+  request was sent is not retried, because Anthropic may bill that request. If a call
+  still fails, that seat orders the amount it was ordered that week, and the week is marked as an AI fallback (a badge for the instructor and a
   column in the CSV). Problems that no retry can fix (a rejected key, billing, a
   reached spend limit, an unknown model) pause the game: the instructor sees the
   reason and a Resume button, and no week is lost.

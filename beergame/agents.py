@@ -11,9 +11,12 @@ How the request stays valid (anthropic==2.20.0, default model claude-haiku-4-5-2
   that returns thinking blocks (set through BEERGAME_MODEL) still parses.
 - The answer {"reasoning": str, "order": int} comes through structured outputs
   (`output_config.format`); the order is clamped to 0..MAX_ORDER in code.
-- The SDK retries transient errors (429 without a spend-limit code, 5xx, 529,
-  timeouts, connection errors) with backoff. What still fails is sorted by status
-  and error class, never by message text:
+- The SDK retries transient errors (429 without a spend-limit code, 5xx, 529, and
+  connection failures before the request left this server) with backoff. A timeout or
+  a connection lost after the request was sent is not retried (`no_retry_once_sent`,
+  SDK middleware): the API may bill that request, so a call sends at most one request
+  that may be billed. What still fails is sorted by status and error class, never by
+  message text:
   fatal (401, 402, 403, spend limit, other 4xx) -> AgentUnavailableError, which the
   game loop turns into a pause; anything else -> a fallback order for this call only.
 - Every call is metered when it is sent (see usage.py): an error answer is taken back,
@@ -30,6 +33,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 import anthropic
+import httpx2
 
 from .config import MAX_ORDER, env_flag, env_int
 from .prompts import ANSWER_SCHEMA, PROMPT_VERSION, system_prompt, week_message
@@ -98,6 +102,32 @@ class AgentDecision:
         """Fields stored with the week's record next to the mechanics."""
         return {"reasoning": self.reasoning, "controller": "ai", "auto_order": False,
                 "ai_fallback": self.ai_fallback, "ai_error": self.ai_error}
+
+
+class SentWithoutAnswer(Exception):
+    """A request that may have reached the API got no answer (a timeout, or the
+    connection was lost after sending). `error` is the SDK's error."""
+
+    def __init__(self, error: anthropic.APIConnectionError):
+        super().__init__(str(error))
+        self.error = error
+
+
+# Transport errors before the request left this server: the API never saw it.
+NOT_SENT_ERRORS = (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout)
+
+
+async def no_retry_once_sent(request, call_next):
+    """SDK middleware, run for every attempt. An attempt that may have reached the API
+    and got no answer may be billed, so the SDK must not send it again: it is raised as
+    SentWithoutAnswer, which the SDK does not retry (it retries only its own connection
+    and status errors, also through __cause__, hence `from None`)."""
+    try:
+        return await call_next(request)
+    except anthropic.APIConnectionError as error:
+        if isinstance(error.__cause__, NOT_SENT_ERRORS):
+            raise
+        raise SentWithoutAnswer(error) from None
 
 
 class AgentUnavailableError(Exception):
@@ -259,7 +289,10 @@ class AgentRuntime:
             except anthropic.APIStatusError as error:
                 self.meter.refund_call(session_id)   # an error answer is not billed
                 return self._failed(error, seat)
-            except anthropic.APIError as error:      # no answer: it may have been billed
+            except SentWithoutAnswer as unanswered:  # it may have been billed
+                self.meter.cut_off_call(session_id)
+                return self._failed(unanswered.error, seat)
+            except anthropic.APIError as error:      # no usable answer: counted the same
                 self.meter.cut_off_call(session_id)
                 return self._failed(error, seat)
             except asyncio.CancelledError:           # cut off by End game or shutdown
@@ -294,7 +327,8 @@ class AgentRuntime:
 def _new_client(api_key: str) -> anthropic.AsyncAnthropic:
     # The key is passed explicitly, so the SDK reads no credentials from the environment.
     return anthropic.AsyncAnthropic(api_key=api_key, max_retries=MAX_RETRIES,
-                                    timeout=REQUEST_TIMEOUT_SECONDS)
+                                    timeout=REQUEST_TIMEOUT_SECONDS,
+                                    middleware=[no_retry_once_sent])
 
 
 _runtime: Optional[AgentRuntime] = None

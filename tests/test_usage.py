@@ -240,8 +240,17 @@ async def test_calls_of_the_demo_agent_do_not_stay_in_flight():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("network_error", [httpx2.ReadTimeout, httpx2.ConnectError])
-async def test_a_call_without_an_answer_counts_its_worst_case(fake_anthropic, network_error):
+@pytest.mark.parametrize("network_error, kind, attempts", [
+    # The request may have reached the API (R-SEC-01a-RETRIES): it is not sent again.
+    (httpx2.ReadTimeout, "timeout", 1),
+    (httpx2.ReadError, "connection", 1),
+    (httpx2.RemoteProtocolError, "connection", 1),
+    # It never left this server: the SDK retries it.
+    (httpx2.ConnectError, "connection", 4),
+    (httpx2.ConnectTimeout, "timeout", 4),
+])
+async def test_a_call_without_an_answer_counts_its_worst_case(fake_anthropic, network_error,
+                                                              kind, attempts):
     from beergame.agents import AgentRuntime, Seat
 
     def no_answer(body):
@@ -258,8 +267,10 @@ async def test_a_call_without_an_answer_counts_its_worst_case(fake_anthropic, ne
 
     decision = await ai.decide(seat, "s")
 
-    assert decision.ai_fallback and decision.order == 6
-    # The request may have reached the API and been billed: one call at its worst case.
+    assert (decision.ai_fallback, decision.ai_error, decision.order) == (True, kind, 6)
+    # At most one request may have reached the API and been billed: one call at its
+    # worst case.
+    assert len(fake_anthropic.requests) == attempts
     assert meter.session_report("s") == meter.total_report()
     assert meter.total_report()["calls"] == 1
     assert meter.total.input_tokens == DEFAULT_INPUT_TOKENS_PER_CALL
