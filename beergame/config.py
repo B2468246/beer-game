@@ -27,6 +27,10 @@ HUMAN_ORDER_TIMEOUT_SECONDS = 300
 # Largest order a player or agent can place in one week.
 MAX_ORDER = 200
 
+# The goal of an AI agent without instructions, and the prefilled instructions for the
+# AI agents in the Humans + AI agents mode.
+DEFAULT_OBJECTIVE = "Minimize the total cost of the whole team (all four stages) over the game."
+
 
 def env_flag(name: str) -> bool:
     """True when the environment variable is set to 1, true or yes."""
@@ -47,7 +51,13 @@ def default_settings() -> dict:
     return {
         "rounds": 36,
         "total_games": 3,
-        "play_mode": "ai",           # "ai" or "human"
+        "play_mode": "ai",           # "human", "ai" or "mixed" (humans + AI agents)
+        # Mixed mode: the roles students play (1 to 3, in chain order); AI agents play
+        # the others. Players are told which roles are AI agents only if show_ai_roles
+        # is on, and every AI agent gets ai_instructions.
+        "human_roles": [RETAILER],
+        "show_ai_roles": True,
+        "ai_instructions": DEFAULT_OBJECTIVE,
         # Players and agents are told the number of weeks only if this is on.
         "show_total_weeks": False,
         # Weeks at the start in which every stage orders initial_pipeline units.

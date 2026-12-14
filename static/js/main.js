@@ -48,6 +48,8 @@ function applyLimits(limits) {
     setMax('set-total_games', limits.max_games_per_session);
     const name = document.getElementById('playerNameInput');
     if (name) name.maxLength = limits.max_name_chars;
+    const instructions = document.getElementById('set-ai_instructions');
+    if (instructions) instructions.maxLength = limits.max_prompt_chars;
 }
 
 // A student who joined before (same browser) gets their seat back with their secret.

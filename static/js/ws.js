@@ -143,6 +143,7 @@ function handleWSMessage(msg) {
             break;
         case 'settings_updated':
             applySettings(msg.settings);
+            renderTeamPlan(msg.team_plan);
             break;
         case 'kicked_all':
             if (APP.isStudent) {
@@ -167,7 +168,7 @@ function showWeekInProgress(msg) {
     title.textContent = `${weekLabel(msg.round, APP.totalRounds)} in progress`;
     text.textContent = msg.warm_up_order != null
         ? `Warm-up week: every order is fixed at ${msg.warm_up_order} units.`
-        : APP.playMode === 'human' ? 'Your history and the board update when the week is over.'
-        : 'The AI agents are deciding. Your history and the board update when the week is over.';
+        : APP.playMode === 'ai' ? 'The AI agents are deciding. Your history and the board update when the week is over.'
+        : 'Your history and the board update when the week is over.';
     note.style.display = '';
 }

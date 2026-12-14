@@ -1460,6 +1460,43 @@ button.reasoning-toggle { border: none; background: none; padding: 0; font-famil
 .checkbox-label { display: flex; gap: 8px; align-items: center; font-weight: 600; cursor: pointer; }
 .checkbox-label input { width: auto; }
 
+/* ═══ LOBBY: PLAY MODE AND THE HUMANS + AI AGENTS OPTIONS ═══ */
+.mode-options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 8px; }
+.mode-option {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 12px 14px;
+    text-align: left;
+    border: 2px solid var(--border);
+    border-radius: 12px;
+    background: var(--card-solid);
+    color: var(--text);
+    font-family: inherit;
+    cursor: pointer;
+}
+.mode-option:hover:not(:disabled) { border-color: var(--primary); }
+.mode-option[aria-pressed="true"] { border-color: var(--primary); background: var(--primary-light); }
+.mode-option:disabled { opacity: 0.5; cursor: not-allowed; }
+.mode-option:focus-visible { outline: 3px solid rgba(230,126,34,0.45); outline-offset: 2px; }
+.mode-name { font-weight: 700; font-size: 15px; }
+.mode-desc { font-size: 12px; color: var(--text-light); line-height: 1.35; }
+.mixed-options { border-left: 3px solid var(--border); padding-left: 14px; }
+.mixed-options fieldset { border: none; padding: 0; margin: 0 0 16px; min-width: 0; }
+.mixed-options legend {
+    font-weight: 700;
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+    margin-bottom: 8px;
+}
+.role-checks { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.role-checks .checkbox-label { display: flex; margin: 0; text-transform: none; letter-spacing: 0; font-size: 14px; }
+.role-checks input:disabled { cursor: not-allowed; }
+@media (max-width: 700px) {
+    .mode-options { grid-template-columns: 1fr; }
+}
+
 /* ═══ ORDER FORM: the same figures as the board card and the history ═══ */
 .order-forms { display: grid; gap: 12px; grid-template-columns: 1fr; }
 .order-forms.multi { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
@@ -1476,7 +1513,16 @@ button.reasoning-toggle { border: none; background: none; padding: 0; font-famil
 
 /* ═══ HINTS OUTSIDE FORM GROUPS ═══ */
 p.hint { font-size: 12px; color: var(--text-light); line-height: 1.45; }
-.multi-role-note:empty { display: none; }
+.multi-role-note:empty, #aiPartnerNote:empty { display: none; }
+/* Notes about the own team above the order form: readable on the patterned background. */
+p.team-note {
+    display: table;
+    padding: 6px 14px;
+    border-radius: 10px;
+    background: var(--card-solid);
+    color: var(--text);
+    font-size: 13px;
+}
 
 /* ═══ SESSION BAR (instructor, open session) ═══ */
 .session-bar { max-width: 1200px; margin: 0 auto; padding: 16px 28px 0; }

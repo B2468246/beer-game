@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable
 
-from .config import MAX_ORDER, env_int
+from .config import MAX_ORDER, ROLES, env_int
 
 # Longest player name and session name, in characters.
 MAX_NAME_CHARS = 40
@@ -17,7 +17,7 @@ MAX_SESSION_NAME_CHARS = 80
 # Largest request body. Four instructions of BEERGAME_MAX_PROMPT_CHARS fit easily.
 MAX_BODY_BYTES = 64 * 1024
 
-PLAY_MODES = ("human", "ai")
+PLAY_MODES = ("human", "ai", "mixed")
 
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -86,6 +86,9 @@ LABELS = {
     "demand_std": "Demand standard deviation",
     "demand_seed": "Random seed",
     "individual_prizes": "Individual prizes",
+    "human_roles": "Roles played by students",
+    "show_ai_roles": "Tell players which roles are AI agents",
+    "ai_instructions": "Instructions for the AI agents",
 }
 
 DEMAND_TYPES = ("step", "normal")
@@ -125,6 +128,29 @@ def _flag(key, value):
     return value
 
 
+def _human_roles(key, value):
+    """1 to 3 distinct role names, returned in chain order."""
+    if not isinstance(value, list) or not all(isinstance(role, str) for role in value):
+        raise InvalidInput(f"{LABELS[key]} must be a list of roles.")
+    roles = [role for role in ROLES if role in value]
+    if len(roles) != len(value):
+        raise InvalidInput(f"{LABELS[key]} must be different roles from: {', '.join(ROLES)}.")
+    if not 1 <= len(roles) < len(ROLES):
+        raise InvalidInput(f"Students must play at least 1 and at most {len(ROLES) - 1} roles.")
+    return roles
+
+
+def _text(max_chars: int) -> Check:
+    def check(key, value):
+        if not isinstance(value, str):
+            raise InvalidInput(f"{LABELS[key]} must be text.")
+        text = value.strip()
+        if len(text) > max_chars:
+            raise InvalidInput(f"{LABELS[key]} can have at most {max_chars} characters.")
+        return text
+    return check
+
+
 def setting_checks(app_limits: AppLimits) -> dict[str, Check]:
     """Every setting an instructor may change, with its type and bounds."""
     return {
@@ -146,6 +172,9 @@ def setting_checks(app_limits: AppLimits) -> dict[str, Check]:
         "demand_std": _number(0, 20),
         "demand_seed": _whole_number(0, 999_999),
         "individual_prizes": _flag,
+        "human_roles": _human_roles,
+        "show_ai_roles": _flag,
+        "ai_instructions": _text(app_limits.max_prompt_chars),
     }
 
 

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Beer Game</title>
-<link rel="stylesheet" href="/static/css/style.css?v=35">
+<link rel="stylesheet" href="/static/css/style.css?v=36">
 </head>
 <body>
 
@@ -739,12 +739,43 @@
             <div class="card">
                 <h2>Game Settings</h2>
                 <div class="form-group mb-20">
-                    <label style="font-weight:700;font-size:16px">Play Mode</label>
-                    <div class="flex gap-12 mt-8">
-                        <button id="mode-ai" class="btn btn-primary" onclick="setPlayMode('ai')" style="flex:1">AI agents</button>
-                        <button id="mode-human" class="btn btn-outline" onclick="setPlayMode('human')" style="flex:1">Humans</button>
+                    <label id="playModeLabel" style="font-weight:700;font-size:16px">Play Mode</label>
+                    <div class="mode-options" role="group" aria-labelledby="playModeLabel">
+                        <button id="mode-human" class="mode-option" aria-pressed="false" onclick="setPlayMode('human')">
+                            <span class="mode-name">Humans</span>
+                            <span class="mode-desc">Students place every order themselves, week by week.</span>
+                        </button>
+                        <button id="mode-ai" class="mode-option" aria-pressed="false" onclick="setPlayMode('ai')">
+                            <span class="mode-name">AI agents</span>
+                            <span class="mode-desc">Students write instructions; AI agents place every order.</span>
+                        </button>
+                        <button id="mode-mixed" class="mode-option" aria-pressed="false" onclick="setPlayMode('mixed')">
+                            <span class="mode-name">Humans + AI agents</span>
+                            <span class="mode-desc">Students play the roles you choose; AI agents play the others.</span>
+                        </button>
                     </div>
                     <div class="hint mt-4" id="playModeHint"></div>
+                    <div class="mixed-options mt-12" id="mixedOptions" style="display:none">
+                        <fieldset>
+                            <legend>Roles played by students</legend>
+                            <div class="role-checks">
+                                <label class="checkbox-label"><input type="checkbox" class="human-role" value="Retailer" onchange="updateHumanRoles()"> Retailer</label>
+                                <label class="checkbox-label"><input type="checkbox" class="human-role" value="Wholesaler" onchange="updateHumanRoles()"> Wholesaler</label>
+                                <label class="checkbox-label"><input type="checkbox" class="human-role" value="Distributor" onchange="updateHumanRoles()"> Distributor</label>
+                                <label class="checkbox-label"><input type="checkbox" class="human-role" value="Factory" onchange="updateHumanRoles()"> Factory</label>
+                            </div>
+                            <div class="hint">One to three roles. Each team gets one student per ticked role; AI agents play the other roles. If the last team is short, AI agents also take its missing students' roles.</div>
+                        </fieldset>
+                        <div class="form-group">
+                            <label class="checkbox-label"><input type="checkbox" id="set-show_ai_roles" onchange="updateSetting('show_ai_roles', this.checked)"> Tell players which roles are AI agents</label>
+                            <div class="hint">If off, players see only the role names of their teammates while they play. The results show who played each role.</div>
+                        </div>
+                        <div class="form-group" style="margin-bottom:0">
+                            <label for="set-ai_instructions">Instructions for the AI agents</label>
+                            <textarea id="set-ai_instructions" rows="3" onchange="updateSetting('ai_instructions', this.value)"></textarea>
+                            <div class="hint">Every AI agent gets these instructions. If the field is empty, the agents aim for the lowest total cost of the team.</div>
+                        </div>
+                    </div>
                     <div class="hint mt-4 ai-usage"></div>
                 </div>
                 <div class="divider"></div>
@@ -993,7 +1024,8 @@
 
 <!-- Student Playing -->
 <div class="screen" id="screen-student-playing">
-    <p class="hint mb-8 multi-role-note"></p>
+    <p class="hint mb-8 team-note multi-role-note"></p>
+    <p class="hint mb-8 team-note" id="aiPartnerNote"></p>
     <!-- Role tabs for players with more than one role -->
     <div class="tabs" id="roleTabs" style="display:none"></div>
 
@@ -1683,15 +1715,15 @@
 </div>
 
 
-<script src="/static/js/core.js?v=35"></script>
-<script src="/static/js/ws.js?v=35"></script>
-<script src="/static/js/sessions.js?v=35"></script>
-<script src="/static/js/lobby.js?v=35"></script>
-<script src="/static/js/results.js?v=35"></script>
-<script src="/static/js/team-summary.js?v=35"></script>
-<script src="/static/js/student.js?v=35"></script>
-<script src="/static/js/board.js?v=35"></script>
-<script src="/static/js/charts.js?v=35"></script>
-<script src="/static/js/main.js?v=35"></script>
+<script src="/static/js/core.js?v=36"></script>
+<script src="/static/js/ws.js?v=36"></script>
+<script src="/static/js/sessions.js?v=36"></script>
+<script src="/static/js/lobby.js?v=36"></script>
+<script src="/static/js/results.js?v=36"></script>
+<script src="/static/js/team-summary.js?v=36"></script>
+<script src="/static/js/student.js?v=36"></script>
+<script src="/static/js/board.js?v=36"></script>
+<script src="/static/js/charts.js?v=36"></script>
+<script src="/static/js/main.js?v=36"></script>
 </body>
 </html>

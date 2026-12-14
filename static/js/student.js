@@ -65,6 +65,7 @@ function handleReconnect(s) {
     updateGamesRemaining(player, s);
     updatePlayerList(null, s.progress.players);
     document.querySelectorAll('.multi-role-note').forEach(el => { el.textContent = multiRoleNote(APP.roles); });
+    document.getElementById('aiPartnerNote').textContent = aiPartnerNote(team);
     if (s.phase !== 'finished') document.getElementById('gameOverPeekModal').style.display = 'none';
 
     // Without a design step (human mode) the design phase lasts only a moment.
@@ -111,15 +112,25 @@ function multiRoleNote(roles) {
             'is played by a different person who sees only their own stage.';
     }
     if (roles.length > 1) {
-        return `Your team has fewer than four players, so you play neighboring roles: the ${roles.join(' and the ')}.`;
+        return `Your team has fewer than four players, so you play neighboring roles: ${theRoles(roles)}.`;
     }
     return '';
+}
+
+// Humans + AI agents: which teammates are AI agents. The server sends who plays each
+// seat only if the instructor tells players (otherwise players see role names only).
+function aiPartnerNote(team) {
+    if (APP.playMode !== 'mixed' || !team || !team.controllers) return '';
+    const aiRoles = ROLES.filter(role => team.controllers[role] === 'ai');
+    if (!aiRoles.length) return '';
+    return `In your team, AI agents play ${theRoles(aiRoles)}.`;
 }
 
 // ── Student: a game begins ─────────────────────────────
 function handleStudentGameBegin() {
     closeOrderForms();
-    if (APP.playMode === 'human') showGuide('human', 'screen-student-playing', resyncStudent);
+    // Students who place orders (Humans, Humans + AI agents) see the order guide first.
+    if (APP.playMode !== 'ai') showGuide('human', 'screen-student-playing', resyncStudent);
     else resyncStudent();
 }
 
@@ -334,7 +345,7 @@ function renderStudentRoleData(roleData, round, teamsSummary) {
     updateStudentRoundProgress(round);
 
     const fields = seatFields(role);
-    const showReasoning = APP.playMode !== 'human';
+    const showReasoning = APP.playMode === 'ai';   // the own seats are AI agents
     document.getElementById('roundTableHead').innerHTML = `<tr><th>Week</th>` +
         fields.map(([, label, help]) => `<th title="${escapeHtml(help)}">${label}</th>`).join('') +
         `<th>Order</th><th>Week cost</th>${showReasoning ? '<th>Reasoning</th>' : ''}</tr>`;

@@ -5,8 +5,10 @@ only the shipments on their way to them (the trucks on the board), with no deman
 stock, orders or costs, so only the Retailer learns customer demand. When the game is
 over, the student sees the whole own team, every team's cost and the standings by
 player, but no other team's weekly rows. Students are told the number of weeks only if
-the setting show_total_weeks is on. Broadcasts are filtered the same way
-(`message_for`); message types not listed in STUDENT_MESSAGES go to the instructor only.
+the setting show_total_weeks is on. In the Humans + AI agents mode with the setting
+show_ai_roles off, a student sees nothing about the other seats of their team but their
+role names until the game is over (`partners_hidden`). Broadcasts are filtered the same
+way (`message_for`); message types not listed in STUDENT_MESSAGES go to the instructor only.
 
 All functions read the currently bound session through `state`.
 """
@@ -17,9 +19,10 @@ from typing import Callable, Optional
 from . import access, agents
 from .access import Viewer
 from .config import RETAILER, ROLES
-from .results import compute_prizes, get_teams_summary, player_standings, teams_overview
+from .results import (compute_prizes, get_teams_summary, player_standings, seat_player_name,
+                      teams_overview)
 from .store import state
-from .teams import team_plan_note, team_sizes
+from .teams import mixed_human_roles, team_plan_note, team_sizes
 
 
 # ── Building blocks ──────────────────────────────────────────────────────────
@@ -56,8 +59,9 @@ def player_info(player: dict) -> dict:
 
 def team_plan() -> dict:
     """The team sizes a start would form now, with a note for the instructor."""
-    sizes = team_sizes(len(state["players"]))
-    return {"sizes": sizes, "note": team_plan_note(sizes)}
+    human_roles = mixed_human_roles(state["settings"])
+    sizes = team_sizes(len(state["players"]), human_roles)
+    return {"sizes": sizes, "note": team_plan_note(sizes, human_roles)}
 
 
 # ── The open week and the instructor's live panel ────────────────────────────
@@ -74,8 +78,9 @@ def order_seconds_left(week: dict) -> float:
 
 
 def live_status() -> Optional[dict]:
-    """The running week for the instructor: every seat of every team, and for human seats
-    of an open week whether the order is in. None when no game is running."""
+    """The running week for the instructor: every seat of every team (player_name None
+    for an AI seat without a player), and for human seats of an open week whether the
+    order is in. None when no game is running."""
     if state["phase"] != "playing":
         return None
     week = state.get("open_week")
@@ -89,7 +94,7 @@ def live_status() -> Optional[dict]:
             if (team["id"], role) in asked:
                 status = "submitted" if role in orders.get(team["id"], {}) else "waiting"
             seats.append({"role": role,
-                          "player_name": state["players"][team["role_map"][role]]["name"],
+                          "player_name": seat_player_name(team, role),
                           "controller": team.get("controllers", {}).get(role),
                           "order_status": status})
         teams.append({"id": team["id"], "name": team["name"], "seats": seats})
@@ -124,6 +129,13 @@ def _revealed() -> bool:
 
 def _horizon_shown() -> bool:
     return bool(state["settings"].get("show_total_weeks"))
+
+
+def partners_hidden() -> bool:
+    """Mixed mode with "Tell players which roles are AI agents" off, until the game is
+    over: a student sees only the role names of the other seats, not who plays them."""
+    settings = state["settings"]
+    return settings["play_mode"] == "mixed" and not settings["show_ai_roles"] and not _revealed()
 
 
 # The settings a student's screens need. The number of weeks only if it is shown.
@@ -165,17 +177,27 @@ def own_records(records: dict, player_id: str, reveal: bool) -> dict:
             for role, rows in records.items()}
 
 
+def _partner_seat(seat: dict, hidden: bool) -> dict:
+    """A teammate's seat during play: the trucks on their way to it, and who plays it
+    (a name or "AI agent") unless that is hidden."""
+    visible = {"role": seat["role"],
+               "rounds": [_public_row(row) for row in seat.get("rounds", [])]}
+    if hidden:
+        return {**visible, "player_name": ""}
+    return {**visible, "player_name": seat["player_name"], "controller": seat["controller"]}
+
+
 def _own_team_summary(team: dict, player_id: str, reveal: bool) -> dict:
     """During play: the own seats without the bullwhip ratio (it would reveal the
     variance of customer demand) and the teammates' trucks only."""
     if reveal:
         return team
     roles = state["players"][player_id]["roles"]
-    return {"id": team["id"], "name": team["name"], "members": team["members"],
-            "roles": [{k: v for k, v in r.items() if k != "bullwhip"} if r["role"] in roles else
-                      {"role": r["role"], "player_name": r["player_name"],
-                       "rounds": [_public_row(row) for row in r.get("rounds", [])]}
-                      for r in team["roles"]]}
+    hidden = partners_hidden()
+    return {"id": team["id"], "name": team["name"],
+            "members": [player_id] if hidden else team["members"],
+            "roles": [{k: v for k, v in r.items() if k != "bullwhip"} if r["role"] in roles
+                      else _partner_seat(r, hidden) for r in team["roles"]]}
 
 
 def _other_team_summary(team: dict) -> dict:
@@ -273,8 +295,15 @@ def state_for(viewer: Viewer) -> dict:
 # ── Broadcasts ───────────────────────────────────────────────────────────────
 
 def _own_overview(overview: list[dict], player_id: str) -> list[dict]:
-    """The player's team from results.teams_overview(), whose members are dicts."""
-    return [t for t in overview if any(m["id"] == player_id for m in t["members"])]
+    """The player's team from results.teams_overview(), whose members are dicts. Only
+    the player's own seats if the other seats are hidden (partners_hidden)."""
+    own = [t for t in overview if any(m["id"] == player_id for m in t["members"])]
+    if not partners_hidden():
+        return own
+    return [{"id": t["id"], "name": t["name"],
+             "members": [m for m in t["members"] if m["id"] == player_id],
+             "role_map": {role: pid for role, pid in t["role_map"].items() if pid == player_id}}
+            for t in own]
 
 
 def _game_started(msg: dict, pid: str) -> dict:

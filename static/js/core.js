@@ -179,6 +179,12 @@ function escapeHtml(str) {
 // ── One vocabulary for the game ────────────────────────
 const ROLES = ['Retailer', 'Wholesaler', 'Distributor', 'Factory'];
 
+// 'the Retailer', 'the Retailer and the Factory', 'the Retailer, the Wholesaler and the Factory'.
+function theRoles(roles) {
+    const named = roles.map(role => `the ${role}`);
+    return named.length > 1 ? `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}` : named.join('');
+}
+
 function money(amount) {
     return `$${Number(amount).toFixed(2)}`;
 }

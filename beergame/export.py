@@ -23,7 +23,9 @@ RECORD_COLUMNS = [
     ("Order", "order"),
 ]
 
-CSV_HEADER = (["Session", "Game", "Play Mode", "Team", "Role", "Player"]
+# "Seat Controller" says who played the seat in that game (human or ai); "Controller"
+# who decided the week's order (also warm_up for the fixed warm-up orders).
+CSV_HEADER = (["Session", "Game", "Play Mode", "Team", "Role", "Player", "Seat Controller"]
               + [title for title, _ in RECORD_COLUMNS]
               + ["Week Cost", "Cumulative Cost", "Controller", "Auto Order", "AI Fallback",
                  "AI Error", "Reasoning", "Prompt", "Model", "Agent Version", "Prompt Version"])
@@ -65,6 +67,7 @@ def results_csv() -> str:
         instructions = meta.get("instructions") or {}
         for team in sorted(played["teams"], key=_team_number):
             names = {r["role"]: r["player_name"] for r in team["roles"]}
+            seats = {r["role"]: r.get("controller", "") for r in team["roles"]}
             records = played["rounds_data"].get(team["id"], {})
             for role in ROLES:
                 prompt = instructions.get(team["id"], {}).get(role, "")
@@ -72,7 +75,7 @@ def results_csv() -> str:
                     is_ai = entry.get("controller") == "ai"
                     writer.writerow(
                         [state["name"], played["game_num"], meta.get("play_mode", ""),
-                         team["name"], role, names.get(role, "")]
+                         team["name"], role, names.get(role, ""), seats.get(role, "")]
                         + [entry.get(field, "") for _, field in RECORD_COLUMNS]
                         + [f"{entry.get('cost', 0):.2f}",
                            f"{entry.get('cumulative_cost', 0):.2f}",

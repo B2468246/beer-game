@@ -31,6 +31,7 @@ function applySettings(settings) {
         else el.value = v;
     }
     showDemandOptions(settings.demand_type);
+    applyHumanRoles(settings.human_roles);
     setPlayMode(settings.play_mode, true);
 }
 
@@ -65,25 +66,36 @@ function updatePlayerList(players, count) {
 }
 
 // ── Settings ───────────────────────────────────────────
-// Without a usable API key the AI mode is greyed out with the server's reason.
+const PLAY_MODES = ['human', 'ai', 'mixed'];
+
+// Without a usable API key both modes with AI agents are greyed out with the server's reason.
 function setPlayMode(mode, fromServer) {
     const aiAvailable = !APP.ai || APP.ai.available;
-    if (mode === 'ai' && !aiAvailable && !fromServer) return;
+    if (mode !== 'human' && !aiAvailable && !fromServer) return;
     APP.playMode = mode;
-    const aiBtn = document.getElementById('mode-ai');
-    const humanBtn = document.getElementById('mode-human');
-    const hint = document.getElementById('playModeHint');
-    if (aiBtn) {
-        aiBtn.className = mode === 'ai' ? 'btn btn-primary' : 'btn btn-outline';
-        aiBtn.disabled = !aiAvailable;
+    for (const m of PLAY_MODES) {
+        const btn = document.getElementById(`mode-${m}`);
+        btn.setAttribute('aria-pressed', String(m === mode));
+        btn.disabled = m !== 'human' && !aiAvailable;
     }
-    if (humanBtn) humanBtn.className = mode === 'human' ? 'btn btn-primary' : 'btn btn-outline';
-    if (hint) {
-        hint.textContent = !aiAvailable ? APP.ai.reason
-            : mode === 'ai' ? 'Students write instructions for AI agents; the agents place every order.'
-            : 'Students place every order themselves, week by week.';
-    }
+    document.getElementById('playModeHint').textContent = aiAvailable ? '' : APP.ai.reason;
+    document.getElementById('mixedOptions').style.display = mode === 'mixed' ? '' : 'none';
     if (!fromServer) updateSetting('play_mode', mode);
+}
+
+// Humans + AI agents: the roles students play. One to three stay ticked: the last
+// ticked role cannot be unticked and a fourth cannot be ticked.
+function applyHumanRoles(roles) {
+    document.querySelectorAll('.human-role').forEach(box => {
+        box.checked = roles.includes(box.value);
+        box.disabled = box.checked ? roles.length <= 1 : roles.length >= ROLES.length - 1;
+    });
+}
+
+function updateHumanRoles() {
+    const roles = [...document.querySelectorAll('.human-role')].filter(b => b.checked).map(b => b.value);
+    applyHumanRoles(roles);
+    updateSetting('human_roles', roles);
 }
 
 // The server checks every value; a refused one is reset to the server's setting.
@@ -134,11 +146,15 @@ function initDesigningFromState(s) {
     }
 }
 
+// Every team with its players and, in the Humans + AI agents mode, its AI seats.
 function renderTeamsOverview(teams) {
     const container = document.getElementById('teamsOverview');
     container.innerHTML = teams.map(team => {
+        const controllers = team.controllers || {};
+        const aiSeats = ROLES.filter(role => controllers[role] === 'ai' && !team.role_map[role]);
         const members = team.members.map(m =>
             `<span class="role-badge ${m.roles[0]}">${m.roles.join(', ')}</span> ${escapeHtml(m.name)}`
+        ).concat(aiSeats.map(role => `<span class="role-badge ${role}">${role}</span> AI agent`)
         ).join('<br>');
         return `<div class="card" style="box-shadow:none;border:1px solid var(--border);padding:16px;margin-bottom:8px">
             <strong>${escapeHtml(team.name)}</strong><br><div class="text-sm mt-8">${members}</div>

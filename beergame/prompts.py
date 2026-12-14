@@ -7,11 +7,10 @@ PROMPT_VERSION so games played with different prompts are not pooled.
 
 import re
 
-from .config import FACTORY, FACTORY_PRODUCTION_WEEKS, MAX_ORDER, RETAILER, ROLES
+from .config import (DEFAULT_OBJECTIVE, FACTORY, FACTORY_PRODUCTION_WEEKS, MAX_ORDER, RETAILER,
+                     ROLES)
 
 PROMPT_VERSION = "v2"
-
-DEFAULT_OBJECTIVE = "Minimize the total cost of the whole team (all four stages) over the game."
 
 HISTORY_WEEKS = 5
 

@@ -4,16 +4,32 @@ The Beer Game is scored by team: a team's cost is the sum of its four stages' co
 and the cheapest team wins the game. Across games, players are ranked by their teams'
 costs, because teams can be formed again between games.
 
+In the Humans + AI agents mode a seat without a player is an AI agent: its player_id
+is None and its player_name AI_SEAT_NAME. AI seats are not players, so they appear in
+no standings and win no prizes.
+
 All functions read the currently bound session through `state`.
 """
+
+from typing import Optional
 
 from .config import ROLES
 from .engine import bullwhip
 from .store import state
+from .teams import seat_controllers
+
+AI_SEAT_NAME = "AI agent"
+
+
+def seat_player_name(team: dict, role: str) -> Optional[str]:
+    """The name of the player in this seat, or None for an AI seat without a player."""
+    player_id = team["role_map"].get(role)
+    return state["players"][player_id]["name"] if player_id else None
 
 
 def teams_overview() -> list[dict]:
-    """Teams with their members' names and roles, as sent to the browser."""
+    """Teams with their members' names and roles and who decides each seat, as sent
+    to the browser."""
     overview = []
     for team in state["teams"]:
         members = []
@@ -21,24 +37,27 @@ def teams_overview() -> list[dict]:
             p = state["players"][pid]
             members.append({"id": pid, "name": p["name"], "roles": p["roles"]})
         overview.append({"id": team["id"], "name": team["name"], "members": members,
-                         "role_map": team["role_map"]})
+                         "role_map": team["role_map"],
+                         "controllers": seat_controllers(team, state["settings"])})
     return overview
 
 
 def team_summary(team: dict, records: dict) -> dict:
-    """One team in one game: cost and bullwhip ratio per role, and the weekly records."""
+    """One team in one game: who played each role (human or AI), its cost and bullwhip
+    ratio, and the weekly records."""
     rows = {role: records.get(role, []) for role in ROLES}
     ratios = bullwhip(rows)
+    controllers = team["controllers"]   # set when the game began
     roles = []
     total_cost = 0.0
     for role in ROLES:
         cost = rows[role][-1]["cumulative_cost"] if rows[role] else 0.0
         total_cost += cost
-        player_id = team["role_map"][role]
         roles.append({
             "role": role,
-            "player_id": player_id,
-            "player_name": state["players"][player_id]["name"],
+            "player_id": team["role_map"].get(role),
+            "player_name": seat_player_name(team, role) or AI_SEAT_NAME,
+            "controller": controllers[role],
             "cost": round(cost, 2),
             "bullwhip": ratios[role],
             "rounds": rows[role],
@@ -105,6 +124,7 @@ def compute_prizes(summaries: list[dict], individual: bool) -> dict:
     """The winning team of one game and, if `individual`, the cheapest stage per role.
 
     Per-role prizes need at least two teams; with one team every player would win one.
+    Only players win them: a role that AI agents play in every team has no prize.
     """
     prizes = {"best_team": None, "best_per_role": {}}
     if not summaries:
@@ -114,13 +134,17 @@ def compute_prizes(summaries: list[dict], individual: bool) -> dict:
         "team_id": best["id"],
         "team_name": best["name"],
         "total_cost": best["total_cost"],
-        # In role order, as the ranking lists them.
-        "player_names": list(dict.fromkeys(r["player_name"] for r in best["roles"])),
+        # The players in role order, as the ranking lists them.
+        "player_names": list(dict.fromkeys(r["player_name"] for r in best["roles"]
+                                           if r["player_id"])),
     }
     if not individual or len(summaries) < 2:
         return prizes
     for role in ROLES:
-        seats = [(r, team) for team in summaries for r in team["roles"] if r["role"] == role]
+        seats = [(r, team) for team in summaries for r in team["roles"]
+                 if r["role"] == role and r["player_id"]]
+        if not seats:
+            continue
         r, team = min(seats, key=lambda seat: seat[0]["cost"])
         prizes["best_per_role"][role] = {"role": role, "player_id": r["player_id"],
                                          "player_name": r["player_name"],

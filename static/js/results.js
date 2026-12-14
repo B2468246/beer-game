@@ -98,7 +98,7 @@ function renderLivePanel(live) {
                 <span class="text-muted text-sm">${waiting ? `${waiting} waiting` : ''}</span></div>
             ${team.seats.map(seat => `<div class="live-seat">
                 <span class="role-badge ${seat.role}">${seat.role}</span>
-                <span class="name">${escapeHtml(seat.player_name)}</span>
+                <span class="name">${escapeHtml(seat.player_name || '')}</span>
                 ${seatStatusHtml(seat)}
             </div>`).join('')}
         </div>`;

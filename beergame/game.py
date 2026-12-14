@@ -5,7 +5,9 @@ seat decides on the same post-shipping view (engine.seat_view): a human seat thr
 the order form, an AI seat through its agent, both at the same time. During warm-up
 weeks every order is fixed. Then the orders are placed and costs booked (steps 4, 5).
 
-Who decides a seat is stored per team in team["controllers"] ({role: "human" | "ai"}).
+Who decides a seat is stored per team in team["controllers"] ({role: "human" | "ai"},
+see teams.seat_controllers): every seat in the Humans mode, none in the AI agents mode,
+and in the Humans + AI agents mode ("mixed") the seats that have a student.
 
 One week loop runs per session at most (`running_games` keeps its task). While it runs
 the instructor can pause and resume it, close the open week at once ("Advance now") or
@@ -28,13 +30,11 @@ from .engine import (generate_demand_sequence, new_team_state, place_orders, sea
                      stage_demands, start_week)
 from .results import compute_prizes, get_teams_summary, player_standings
 from .store import bound_session, current_session_id, save_state, state
-from .teams import team_sizes
+from .teams import AI, HUMAN, ai_seat_count, mixed_human_roles, seat_controllers, team_sizes
 from .ws import broadcast
 
 log = logging.getLogger("beergame.game")
 
-HUMAN = "human"
-AI = "ai"
 WARM_UP = "warm_up"   # the controller recorded for fixed warm-up orders
 
 # How a game ended (game_meta["end"]).
@@ -59,12 +59,6 @@ wake_events: dict[str, asyncio.Event] = {}
 
 # ── Seats and starting a game ────────────────────────────────────────────────
 
-def seat_controllers() -> dict[str, str]:
-    """Who decides each role's order in a full team under the session's play mode."""
-    source = HUMAN if state["settings"]["play_mode"] == "human" else AI
-    return {role: source for role in ROLES}
-
-
 def needs_design_phase() -> bool:
     """True if students write instructions for their agents before a game begins."""
     return state["settings"]["play_mode"] == "ai"
@@ -76,10 +70,19 @@ def decision_weeks() -> int:
     return max(0, settings["rounds"] - settings["warm_up_weeks"])
 
 
-def projected_ai_calls(team_count: int) -> int:
-    """AI calls a game needs at most: one per AI seat and decision week."""
-    ai_seats = sum(1 for source in seat_controllers().values() if source == AI)
-    return team_count * ai_seats * decision_weeks()
+def planned_team_sizes() -> list[int]:
+    """Players per team if the instructor started now."""
+    return team_sizes(len(state["players"]), mixed_human_roles(state["settings"]))
+
+
+def formed_team_sizes() -> list[int]:
+    return [len(team["members"]) for team in state["teams"]]
+
+
+def projected_ai_calls(sizes: list[int]) -> int:
+    """AI calls a game of teams with these sizes needs at most: one per AI seat and
+    decision week."""
+    return ai_seat_count(sizes, state["settings"]) * decision_weeks()
 
 
 def no_more_games() -> Optional[str]:
@@ -91,9 +94,9 @@ def no_more_games() -> Optional[str]:
     return None
 
 
-def cannot_start(player_count: int) -> Optional[str]:
-    """Why a game with `player_count` players cannot start now, or None (no state change)."""
-    calls = projected_ai_calls(len(team_sizes(player_count)))
+def cannot_start(sizes: list[int]) -> Optional[str]:
+    """Why a game of teams with these sizes cannot start now, or None (no state change)."""
+    calls = projected_ai_calls(sizes)
     if not calls:
         return no_more_games()
     if not agents.runtime().available_for(current_session_id.get()):
@@ -113,8 +116,9 @@ async def begin_game() -> Optional[str]:
     task = running_games.get(sid)
     if task is not None and not task.done():
         return GAME_STILL_RUNNING
-    refusal = cannot_start(len(state["players"]))
-    calls = projected_ai_calls(len(state["teams"]))
+    sizes = formed_team_sizes()
+    refusal = cannot_start(sizes)
+    calls = projected_ai_calls(sizes)
     if refusal is None and calls:
         refusal = agents.runtime().meter.reserve(sid, calls)
     if refusal:
@@ -128,7 +132,7 @@ async def begin_game() -> Optional[str]:
     state["demand_sequence"] = generate_demand_sequence(state["settings"])
     state["rounds_data"] = {team["id"]: {role: [] for role in ROLES} for team in state["teams"]}
     for team in state["teams"]:
-        team["controllers"] = seat_controllers()
+        team["controllers"] = seat_controllers(team, state["settings"])
     state["game_meta"] = _game_meta()
 
     for player in state["players"].values():
@@ -143,8 +147,14 @@ async def begin_game() -> Optional[str]:
 
 
 def _instructions(team: dict, role: str) -> str:
-    """The instructions the player of `role` wrote for their agent (the last ones they
-    locked in; empty means the default objective)."""
+    """The instructions of the agent in an AI seat; empty means the default objective.
+
+    AI agents mode: the last ones the player of `role` locked in. Humans + AI agents
+    mode: the instructor's instructions for every AI agent.
+    """
+    settings = state["settings"]
+    if settings["play_mode"] == "mixed":
+        return settings["ai_instructions"]
     player = state["players"][team["role_map"][role]]
     return player.get("custom_prompts", {}).get(role, "")
 

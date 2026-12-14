@@ -148,6 +148,8 @@ def load_all_sessions() -> None:
             if snapshot.get("format") != SESSION_FORMAT:
                 print(f"[persist] skipped {fname}: saved by an older version")
                 continue
+            # Settings added since the file was saved get their defaults.
+            snapshot["settings"] = {**default_settings(), **snapshot.get("settings", {})}
             if snapshot.get("phase") == "playing":
                 _end_interrupted_game(snapshot)
             sessions[sid] = snapshot

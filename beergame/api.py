@@ -26,7 +26,7 @@ from .limits import MAX_BODY_BYTES, MAX_SESSION_NAME_CHARS, InvalidInput
 from .results import archive_current_game, teams_overview
 from .store import (bound_session, current_session_id, delete_session_file, load_all_sessions,
                     make_empty_session, new_session_id, save_state, sessions, state)
-from .teams import assign_teams
+from .teams import assign_teams, mixed_human_roles
 from .ws import broadcast
 
 
@@ -266,8 +266,9 @@ async def update_settings(body: dict):
     state["settings"].update(update)
     state["demand_sequence"] = generate_demand_sequence(state["settings"])
     save_state()
-    await broadcast({"type": "settings_updated", "settings": state["settings"]})
-    return {"settings": state["settings"]}
+    changed = {"settings": state["settings"], "team_plan": views.team_plan()}
+    await broadcast({"type": "settings_updated", **changed})
+    return changed
 
 
 # ── Lobby and design phase ───────────────────────────────────────────────────
@@ -330,16 +331,16 @@ async def join_game(body: dict, sid: str = Depends(bound_session_id)):
 
 @app.post("/api/start", dependencies=[Depends(instructor)])
 async def start_game():
-    """Assign teams and roles. AI mode opens the design phase; otherwise play begins."""
+    """Form the teams. The AI agents mode opens the design phase; otherwise play begins."""
     if state["phase"] != "lobby":
         return conflict("The game can only be started from the lobby.")
     if not state["players"]:
         return conflict("No players have joined yet.")
-    refusal = game.cannot_start(len(state["players"]))
+    refusal = game.cannot_start(game.planned_team_sizes())
     if refusal:
         return conflict(refusal)
 
-    state["teams"] = assign_teams(state["players"])
+    state["teams"] = assign_teams(state["players"], mixed_human_roles(state["settings"]))
     teams_info = teams_overview()
     play_mode = state["settings"]["play_mode"]
     state["phase"] = "designing"

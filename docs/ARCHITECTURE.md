@@ -2,6 +2,17 @@
 
 A FastAPI server with a vanilla JavaScript front end. `python server.py` starts it.
 
+## Play modes
+
+The setting `play_mode` picks one of three modes. All of them run on the same engine
+and the same week loop; they differ only in who decides each seat's order.
+
+| `play_mode` | Shown as | Who decides |
+|---|---|---|
+| `human` | Humans | A student in every seat, through the order form. |
+| `ai` | AI agents | An AI agent in every seat. Each student writes the instructions for the agents of their own roles in a design phase before the game. |
+| `mixed` | Humans + AI agents | Students in the roles the instructor ticks (`human_roles`, 1 to 3, default the Retailer), AI agents in every other role. Every AI agent gets the instructor's `ai_instructions` (prefilled with the default objective). With `show_ai_roles` off, players see only role names for their teammates until the game is over. There is no design phase. |
+
 ## Modules
 
 | File | Purpose |
@@ -21,7 +32,7 @@ A FastAPI server with a vanilla JavaScript front end. `python server.py` starts 
 | `beergame/ws.py` | WebSocket clients per session, their sign-in message, and broadcasting through `views`. |
 | `beergame/results.py` | Team summaries per game (cost and bullwhip per role), standings of players across games, prizes, the game archive. |
 | `beergame/export.py` | CSV export of every game of the session, with the same figures as the order form. |
-| `beergame/teams.py` | Team sizes and roles: teams of four or three, neighboring roles in smaller teams. |
+| `beergame/teams.py` | Team sizes and roles (teams of four or three with neighboring roles; in the mixed mode one student per human role, the last team possibly short) and who decides each seat (`seat_controllers`). |
 | `static/` | The single-page front end (`index.html`, `js/`, `css/`) and the in-app guides. |
 
 ## Access and limits
@@ -55,6 +66,11 @@ only the settings in `views.STUDENT_SETTINGS`: no demand pattern, and the number
 weeks only when `show_total_weeks` is on. Only the Retailer's records and order form
 carry customer demand; the bullwhip ratios appear after the game. An open order form
 comes back on reload (`open_orders`, with the order already submitted).
+In the mixed mode a student's team overview (`controllers`) and team summary
+(`controller` per seat, the name "AI agent" for an AI seat) say who plays each seat. With `show_ai_roles` off
+(`views.partners_hidden`), a student's team overview lists only their own seats and the
+other seats carry only their role names (no name, no controller, members only the
+student), until the game is over; then the results show who played each seat.
 `views.message_for` filters every broadcast the same way; message types not listed in
 `STUDENT_MESSAGES` (for example settings) never reach students. Game metadata, AI usage
 and pause reasons are for the instructor only.
@@ -68,7 +84,8 @@ deployment never spends the key for anonymous visitors. For self-hosting,
 `BEERGAME_ALLOW_UI_KEY=1` lets an instructor enter their own key at sign-in; it is held
 in memory for their sessions only and never saved or returned. `BEERGAME_FAKE_AI=1`
 needs no key. `GET /api/config` tells the front end whether AI is available and why
-not; without AI the human mode still works and the AI mode is greyed out.
+not; without AI the human mode still works and the two modes with AI agents are greyed
+out.
 
 ### Validation and limits
 
@@ -92,7 +109,9 @@ shipping and production slot, 12 units in stock, $0.50 holding and $1.00 backlog
 per unit and week, the classic step demand (4 until week 4, then 8), and no individual
 prizes. `demand_type: "normal"` draws customer demand from a normal distribution with
 `demand_mean`, `demand_std` and `demand_seed` (rounded, never below 0); the same seed
-gives the same demand in every game.
+gives the same demand in every game. For the mixed mode: `human_roles` (`["Retailer"]`;
+1 to 3 distinct roles, stored in chain order), `show_ai_roles` (on) and
+`ai_instructions` (the default objective; at most `BEERGAME_MAX_PROMPT_CHARS`).
 
 ## A week
 
@@ -117,8 +136,10 @@ equals the supplier's backlog toward the stage. Inventory position is on hand + 
 transit + on order − backlog. These figures are for display and decisions only; they
 never change shipments or costs (pinned in `tests/test_engine.py`).
 
-Each seat's order comes from its controller (`team["controllers"]`, set by
-`game.seat_controllers()` from the play mode). In the first `warm_up_weeks` every order
+Each seat's order comes from its controller (`team["controllers"]`, set when the game
+begins by `teams.seat_controllers(team, settings)`: every seat human in the human mode,
+every seat AI in the AI mode, and in the mixed mode human exactly where the team has a
+student). In the first `warm_up_weeks` every order
 is fixed at the starting flow and nobody is asked. AI seats are asked in parallel; human
 seats get an order form through `state["open_week"]` (`order_request` broadcast,
 `POST /api/submit-order`). All teams play the same week; the week closes when every
@@ -141,7 +162,7 @@ instructions) → `playing` → `finished`. Only the instructor moves a session 
 
 | Route | Allowed in | Does |
 |---|---|---|
-| `POST /api/start` | lobby | Forms teams. AI mode opens the design phase; human mode begins at once. |
+| `POST /api/start` | lobby | Forms teams. AI mode opens the design phase; the human and mixed modes begin at once. |
 | `POST /api/begin` | designing | Begins the game whenever the instructor chooses. A player who has not locked in plays with the instructions they locked in last time, or the default objective. |
 | `POST /api/pause`, `/api/resume` | playing | No week closes while paused; players may still submit. Resume also ends a pause caused by an AI error. |
 | `POST /api/advance` | playing, a human week open | Closes the week now; missing orders become automatic orders. |
@@ -176,8 +197,13 @@ session) does not reconnect; a lost one reconnects with growing delays (2 to 15 
 players each, sizes as even as possible: 9 players give 3, 3, 3 and 13 give 4, 3, 3, 3.
 A team of two happens only with 2 or 5 players. In a team of fewer than four, each
 player covers a block of neighboring roles (for example Retailer and Wholesaler); one
-player alone plays all four roles. The lobby shows the teams a start would form, and a
-player with more than one role is told why.
+player alone plays all four roles. In the mixed mode, `team_sizes(n, human_roles)` puts
+one student per human role in each team (5 students with two human roles give 2, 2, 1);
+each student plays exactly one role, and `role_map` holds only the roles with a student.
+A short last team fills the first human roles in chain order; its other human roles are
+AI seats as well. The lobby shows the teams a start would form
+(`teams.team_plan_note`, updated with every player and setting change), including the
+AI roles and the short team, and a player with more than one role is told why.
 
 ## Results
 
@@ -190,12 +216,17 @@ player with more than one role is told why.
   they follow players even when teams are formed again.
 - **Prizes:** the winning team of the game; with the setting `individual_prizes` and at
   least two teams also the cheapest stage per role (`results.compute_prizes`).
+- **AI seats:** in the team summaries every seat carries its `controller` (`human` or
+  `ai`); a seat without a player (mixed mode) has `player_id` null and the name
+  "AI agent". AI seats are not players: they are not in the standings, are not listed
+  among the winning team's players and win no individual prize.
 
 ## Session files
 
 Each session is saved as JSON in `sessions/` (or `BEERGAME_SESSIONS_DIR`) with
 `"format": 2` (`store.SESSION_FORMAT`). Files saved by an older version (other role
-names and record fields) are skipped at start with a log line. A game that was running
+names and record fields) are skipped at start with a log line. Settings added later
+(for example the mixed-mode settings) get their defaults when a file is loaded. A game that was running
 when the server stopped comes back finished, with the weeks played and a note for the
 instructor.
 
@@ -269,8 +300,11 @@ for tests and local demos. It is never on by default.
 event loop. `usage.UsageMeter` counts calls and tokens (from each response's `usage`)
 per session and for the process, and estimates cost from `BEERGAME_PRICE_IN_PER_MTOK`
 (default 1) and `BEERGAME_PRICE_OUT_PER_MTOK` (default 5) US dollars per million tokens.
-Before an AI game begins, `game.begin_game` reserves its projected calls (weeks times
-seats) with `UsageMeter.reserve`. The reservation fails with a message for the
+Before a game with AI seats begins, `game.begin_game` reserves its projected calls (AI
+seats of all teams times the weeks after warm-up, `game.projected_ai_calls`) with
+`UsageMeter.reserve`; in the mixed mode only the AI seats count, including those of a
+short last team. `POST /api/start` checks the same number for the teams a start would
+form. The reservation fails with a message for the
 instructor if the calls used plus all reservations would exceed `BEERGAME_MAX_AI_CALLS`
 (default 5000 per process) or the projected cost would exceed the optional
 `BEERGAME_AI_BUDGET_USD`. Each recorded call uses up one reserved call; the rest is
@@ -278,16 +312,19 @@ released when the game ends. The instructor sees calls, tokens and the estimated
 the session and what is left on the server (`views.ai_usage`).
 
 Each game stores `game_meta`: game number, play mode, model, `agent_version`,
-`prompt_version`, `max_output_tokens` and every team's instructions per role. The
+`prompt_version`, `max_output_tokens` and every team's instructions per AI seat (in the
+mixed mode the instructor's `ai_instructions`). The
 archive keeps it, the instructor's `/api/state` returns it with the usage, students never
 get it. `game_meta.end` says how the game ended (`complete`, `ended`, `crashed`,
 `server_restart`).
 
 The CSV export (`GET /api/export-csv`) has one row per game, team, role and week for
 every game of the session (archived and current), with the columns Session, Game, Play
-Mode, Team, Role, Player, the weekly figures, Week Cost, Cumulative Cost, Controller,
-Auto Order, AI Fallback, AI Error, Reasoning, Prompt, Model, Agent Version and Prompt
-Version.
+Mode, Team, Role, Player ("AI agent" for a seat without a player), Seat Controller (who
+played the seat in that game: `human` or `ai`), the weekly figures, Week Cost,
+Cumulative Cost, Controller (who decided that week's order: `human`, `ai` or
+`warm_up`), Auto Order, AI Fallback, AI Error, Reasoning, Prompt, Model, Agent Version
+and Prompt Version.
 
 ## Tests
 
